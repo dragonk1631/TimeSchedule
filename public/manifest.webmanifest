@@ -1,0 +1,20 @@
+{
+  "name": "활동지원 플랜 - 월별 활동지원 제공계획서",
+  "short_name": "활동지원 플랜",
+  "description": "장애인활동지원사를 위한 월별 활동지원 제공계획 작성 및 표준 서식 내보내기 앱",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f766e",
+  "orientation": "portrait",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

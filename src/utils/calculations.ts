@@ -1,0 +1,602 @@
+import type {
+  Agency,
+  AppSettings,
+  Client,
+  EntryBreakdown,
+  EntryValidationResult,
+  PlanEntry,
+  WeeklyRoutine,
+} from '../types/plan.ts';
+import {
+  addDays,
+  getMonthDates,
+  getStatutoryHolidayName,
+  getWeekday,
+  isHolidayDate,
+} from './holidays.ts';
+
+export const WEEKDAY_NAMES_KO = ['일', '월', '화', '수', '목', '금', '토'] as const;
+
+export function parseTimeToMinutes(timeStr: string): number {
+  const [hStr, mStr] = timeStr.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 0;
+  return h * 60 + m;
+}
+
+export function minutesToTimeString(totalMinutes: number): string {
+  const normalized = ((totalMinutes % 1440) + 1440) % 1440;
+  if (totalMinutes === 1440) return '24:00';
+  const h = Math.floor(normalized / 60);
+  const m = normalized % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function formatHours(minutes: number): string {
+  const hours = minutes / 60;
+  if (Number.isInteger(hours)) return `${hours}`;
+  return hours.toFixed(1);
+}
+
+export function formatHoursLabel(minutes: number): string {
+  return `${formatHours(minutes)}시간`;
+}
+
+export function formatCurrency(won: number): string {
+  return `${Math.round(won).toLocaleString('ko-KR')}원`;
+}
+
+export function getSuggestedBreakMinutes(
+  spanMinutes: number,
+  rule: AppSettings['autoBreakRule'],
+): number {
+  if (rule !== 'legal') return 0;
+  if (spanMinutes >= 510) return 60;
+  if (spanMinutes >= 270) return 30;
+  return 0;
+}
+
+function getIntervalSpan(startTime: string, endTime: string): { start: number; end: number } {
+  const start = parseTimeToMinutes(startTime);
+  let end = parseTimeToMinutes(endTime);
+  if (end <= start) {
+    end += 1440;
+  }
+  return { start, end };
+}
+
+function overlapMinutes(aStart: number, aEnd: number, bStart: number, bEnd: number): number {
+  const start = Math.max(aStart, bStart);
+  const end = Math.min(aEnd, bEnd);
+  return Math.max(0, end - start);
+}
+
+export function getAgencyForEntry(
+  agencyId: string | undefined,
+  settings: AppSettings,
+): Agency {
+  const found = settings.agencies.find((a) => a.id === agencyId);
+  if (found) return found;
+  if (settings.agencies.length > 0) return settings.agencies[0];
+  return {
+    id: 'agency-1',
+    name: settings.agencyName || '기관 1',
+    shortName: '1기관',
+    dailyLimitHours: settings.dailyLimitHours || 8,
+    weeklyLimitHours: settings.weeklyLimitHours || 40,
+    color: '#0f766e',
+  };
+}
+
+/**
+ * 주간(06:00~22:00) 및 심야(22:00~06:00) 시간을 분 단위로 분할 계산합니다.
+ * 다른 활동지원사('other')의 일정도 시간 계산은 동일하나, 예상 급여는 본인('self')에게만 산출합니다.
+ */
+export function calculateEntryBreakdown(
+  entry: Pick<PlanEntry, 'date' | 'startTime' | 'endTime' | 'breakMinutes'> & {
+    workerRole?: PlanEntry['workerRole'];
+  },
+  settings: AppSettings,
+): EntryBreakdown {
+  const { start, end } = getIntervalSpan(entry.startTime, entry.endTime);
+  const spanMinutes = Math.max(0, end - start);
+  const safeBreak = Math.min(Math.max(0, entry.breakMinutes || 0), spanMinutes);
+  const workMinutes = spanMinutes - safeBreak;
+
+  const dayRaw =
+    overlapMinutes(start, end, 360, 1320) + overlapMinutes(start, end, 1800, 2760);
+  const nightRaw = Math.max(0, spanMinutes - dayRaw);
+
+  const breakFromDay = Math.min(dayRaw, safeBreak);
+  const remainingBreak = safeBreak - breakFromDay;
+  const dayWorkMinutes = Math.max(0, dayRaw - breakFromDay);
+  const nightWorkMinutes = Math.max(0, nightRaw - remainingBreak);
+
+  const holidayName = getStatutoryHolidayName(entry.date, settings);
+  const isHoliday = isHolidayDate(entry.date, settings);
+  const holidayWorkMinutes = isHoliday ? workMinutes : 0;
+
+  const regularDayMinutes = isHoliday ? 0 : dayWorkMinutes;
+  const regularNightMinutes = isHoliday ? 0 : nightWorkMinutes;
+  const holidayDayMinutes = isHoliday ? dayWorkMinutes : 0;
+  const holidayNightMinutes = isHoliday ? nightWorkMinutes : 0;
+
+  const isOtherWorker = entry.workerRole === 'other';
+  const wagePerMin = isOtherWorker ? 0 : settings.baseHourlyWage / 60;
+  const holidayNightMultiplier =
+    settings.holidayMultiplier + Math.max(0, settings.nightMultiplier - 1);
+
+  const estimatedPay = isOtherWorker
+    ? 0
+    : regularDayMinutes * wagePerMin +
+      regularNightMinutes * wagePerMin * settings.nightMultiplier +
+      holidayDayMinutes * wagePerMin * settings.holidayMultiplier +
+      holidayNightMinutes * wagePerMin * holidayNightMultiplier;
+
+  return {
+    spanMinutes,
+    breakMinutes: safeBreak,
+    workMinutes,
+    dayWorkMinutes,
+    nightWorkMinutes,
+    isHoliday,
+    holidayName,
+    holidayWorkMinutes,
+    regularDayMinutes,
+    regularNightMinutes,
+    holidayDayMinutes,
+    holidayNightMinutes,
+    estimatedPay: Math.round(estimatedPay),
+  };
+}
+
+export function getWeekRange(dateStr: string, weekStartsOn: 0 | 1): {
+  weekStart: string;
+  weekEnd: string;
+} {
+  const weekday = getWeekday(dateStr);
+  const diff = (weekday - weekStartsOn + 7) % 7;
+  const weekStart = addDays(dateStr, -diff);
+  const weekEnd = addDays(weekStart, 6);
+  return { weekStart, weekEnd };
+}
+
+export function entriesOverlap(
+  a: Pick<PlanEntry, 'date' | 'startTime' | 'endTime'>,
+  b: Pick<PlanEntry, 'date' | 'startTime' | 'endTime'>,
+): boolean {
+  if (a.date !== b.date) return false;
+  const spanA = getIntervalSpan(a.startTime, a.endTime);
+  const spanB = getIntervalSpan(b.startTime, b.endTime);
+  return overlapMinutes(spanA.start, spanA.end, spanB.start, spanB.end) > 0;
+}
+
+/**
+ * 기관별 1일 8시간 · 1주 40시간 한도 및 본인/타지원사 시간 중복을 검증합니다.
+ * - 본인('self'): 본인 다른 일정과 겹침 체크 + 선택 기관별 일/주 한도 체크
+ * - 타 지원사('other'): 본인 근로한도(일 8h/주 40h) 미포함, 같은 이용자 시간대 중복만 참고 경고
+ */
+export function validatePlanEntry(
+  candidate: Pick<
+    PlanEntry,
+    'clientId' | 'date' | 'startTime' | 'endTime' | 'breakMinutes' | 'workerRole' | 'agencyId'
+  >,
+  allEntries: PlanEntry[],
+  settings: AppSettings,
+  ignoreEntryId?: string,
+): EntryValidationResult {
+  const breakdown = calculateEntryBreakdown(candidate, settings);
+  const validTime = breakdown.workMinutes > 0 && breakdown.spanMinutes <= 1440;
+
+  const agency = getAgencyForEntry(candidate.agencyId, settings);
+  const agencyDailyLimitMinutes = Math.round(
+    (agency.dailyLimitHours || settings.dailyLimitHours || 8) * 60,
+  );
+  const agencyWeeklyLimitMinutes = Math.round(
+    (agency.weeklyLimitHours || settings.weeklyLimitHours || 40) * 60,
+  );
+
+  const otherEntries = allEntries.filter((e) => e.id !== ignoreEntryId);
+  const sameDayEntries = otherEntries.filter((e) => e.date === candidate.date);
+
+  const isSelf = candidate.workerRole !== 'other';
+
+  const selfOverlaps = isSelf
+    ? sameDayEntries.filter(
+        (e) => e.workerRole !== 'other' && entriesOverlap(candidate, e),
+      )
+    : [];
+
+  const coworkerOverlaps = sameDayEntries.filter((e) => {
+    if (e.clientId !== candidate.clientId) return false;
+    if (isSelf) {
+      return e.workerRole === 'other' && entriesOverlap(candidate, e);
+    }
+    return entriesOverlap(candidate, e);
+  });
+
+  const sumWork = (list: PlanEntry[]) =>
+    list.reduce((sum, e) => sum + calculateEntryBreakdown(e, settings).workMinutes, 0);
+
+  const selfDayAll = sameDayEntries.filter((e) => e.workerRole !== 'other');
+  const selfDayAgency = selfDayAll.filter(
+    (e) => getAgencyForEntry(e.agencyId, settings).id === agency.id,
+  );
+
+  const agencyDayMinutesBefore = sumWork(selfDayAgency);
+  const agencyDayMinutesAfter = isSelf
+    ? agencyDayMinutesBefore + breakdown.workMinutes
+    : agencyDayMinutesBefore;
+
+  const totalSelfDayMinutesAfter = sumWork(selfDayAll) + (isSelf ? breakdown.workMinutes : 0);
+
+  const { weekStart, weekEnd } = getWeekRange(candidate.date, settings.weekStartsOn);
+  const selfWeekAll = otherEntries.filter(
+    (e) => e.workerRole !== 'other' && e.date >= weekStart && e.date <= weekEnd,
+  );
+  const selfWeekAgency = selfWeekAll.filter(
+    (e) => getAgencyForEntry(e.agencyId, settings).id === agency.id,
+  );
+
+  const agencyWeekMinutesBefore = sumWork(selfWeekAgency);
+  const agencyWeekMinutesAfter = isSelf
+    ? agencyWeekMinutesBefore + breakdown.workMinutes
+    : agencyWeekMinutesBefore;
+
+  const totalSelfWeekMinutesAfter = sumWork(selfWeekAll) + (isSelf ? breakdown.workMinutes : 0);
+
+  const exceedsAgencyDailyLimit = isSelf && agencyDayMinutesAfter > agencyDailyLimitMinutes;
+  const exceedsAgencyWeeklyLimit = isSelf && agencyWeekMinutesAfter > agencyWeeklyLimitMinutes;
+
+  return {
+    validTime,
+    selfOverlaps,
+    coworkerOverlaps,
+    agencyDayMinutesBefore,
+    agencyDayMinutesAfter,
+    agencyDailyLimitMinutes,
+    exceedsAgencyDailyLimit,
+    dailyRemainingBefore: Math.max(0, agencyDailyLimitMinutes - agencyDayMinutesBefore),
+    weekStart,
+    weekEnd,
+    agencyWeekMinutesBefore,
+    agencyWeekMinutesAfter,
+    agencyWeeklyLimitMinutes,
+    exceedsAgencyWeeklyLimit,
+    weeklyRemainingBefore: Math.max(0, agencyWeeklyLimitMinutes - agencyWeekMinutesBefore),
+    totalSelfDayMinutesAfter,
+    totalSelfWeekMinutesAfter,
+  };
+}
+
+export interface MonthSummary {
+  totalWorkMinutes: number;
+  selfWorkMinutes: number;
+  otherWorkMinutes: number;
+  dayWorkMinutes: number;
+  nightWorkMinutes: number;
+  holidayWorkMinutes: number;
+  estimatedPay: number;
+  entryCount: number;
+  activeDays: number;
+}
+
+export function summarizeEntries(entries: PlanEntry[], settings: AppSettings): MonthSummary {
+  const daySet = new Set<string>();
+  let totalWorkMinutes = 0;
+  let selfWorkMinutes = 0;
+  let otherWorkMinutes = 0;
+  let dayWorkMinutes = 0;
+  let nightWorkMinutes = 0;
+  let holidayWorkMinutes = 0;
+  let estimatedPay = 0;
+
+  for (const entry of entries) {
+    const b = calculateEntryBreakdown(entry, settings);
+    totalWorkMinutes += b.workMinutes;
+    if (entry.workerRole === 'other') {
+      otherWorkMinutes += b.workMinutes;
+    } else {
+      selfWorkMinutes += b.workMinutes;
+    }
+    dayWorkMinutes += b.dayWorkMinutes;
+    nightWorkMinutes += b.nightWorkMinutes;
+    holidayWorkMinutes += b.holidayWorkMinutes;
+    estimatedPay += b.estimatedPay;
+    if (b.workMinutes > 0) {
+      daySet.add(entry.date);
+    }
+  }
+
+  return {
+    totalWorkMinutes,
+    selfWorkMinutes,
+    otherWorkMinutes,
+    dayWorkMinutes,
+    nightWorkMinutes,
+    holidayWorkMinutes,
+    estimatedPay,
+    entryCount: entries.length,
+    activeDays: daySet.size,
+  };
+}
+
+export function getClientVoucherTotalHours(client: Client): number {
+  return (
+    (client.voucherBasicHours || 0) +
+    (client.voucherExtraHours || 0) +
+    (client.carryOverHours || 0)
+  );
+}
+
+export interface AgencyWeekUsage {
+  agency: Agency;
+  workMinutes: number;
+  limitMinutes: number;
+  isOver: boolean;
+}
+
+export interface CalendarWeekRow {
+  weekStart: string;
+  weekEnd: string;
+  selfWorkMinutes: number;
+  otherWorkMinutes: number;
+  agencyUsages: AgencyWeekUsage[];
+  hasAnyAgencyOver: boolean;
+  hasAnyAgencyNearFull: boolean;
+  days: (string | null)[];
+}
+
+export function buildCalendarWeeks(
+  yearMonth: string,
+  allEntries: PlanEntry[],
+  settings: AppSettings,
+): CalendarWeekRow[] {
+  const [year, month] = yearMonth.split('-').map(Number);
+  const dates = getMonthDates(yearMonth);
+  const firstWeekday = getWeekday(dates[0]);
+  const leadingEmpty = (firstWeekday - settings.weekStartsOn + 7) % 7;
+
+  const cells: (string | null)[] = [];
+  for (let i = 0; i < leadingEmpty; i += 1) {
+    cells.push(null);
+  }
+  for (const d of dates) {
+    cells.push(d);
+  }
+  while (cells.length % 7 !== 0) {
+    cells.push(null);
+  }
+
+  const rows: CalendarWeekRow[] = [];
+  for (let i = 0; i < cells.length; i += 7) {
+    const days = cells.slice(i, i + 7);
+    const firstNonNull =
+      days.find((d): d is string => d !== null) ??
+      `${year}-${String(month).padStart(2, '0')}-01`;
+    const { weekStart, weekEnd } = getWeekRange(firstNonNull, settings.weekStartsOn);
+    const weekEntries = allEntries.filter((e) => e.date >= weekStart && e.date <= weekEnd);
+
+    let selfWorkMinutes = 0;
+    let otherWorkMinutes = 0;
+    const byAgency: Record<string, number> = {};
+
+    for (const e of weekEntries) {
+      const mins = calculateEntryBreakdown(e, settings).workMinutes;
+      if (e.workerRole === 'other') {
+        otherWorkMinutes += mins;
+      } else {
+        selfWorkMinutes += mins;
+        const ag = getAgencyForEntry(e.agencyId, settings);
+        byAgency[ag.id] = (byAgency[ag.id] ?? 0) + mins;
+      }
+    }
+
+    const agencyUsages: AgencyWeekUsage[] = settings.agencies.map((agency) => {
+      const workMinutes = byAgency[agency.id] ?? 0;
+      const limitMinutes = Math.round(agency.weeklyLimitHours * 60);
+      return {
+        agency,
+        workMinutes,
+        limitMinutes,
+        isOver: workMinutes > limitMinutes,
+      };
+    });
+
+    const hasAnyAgencyOver = agencyUsages.some((u) => u.isOver);
+    const hasAnyAgencyNearFull =
+      !hasAnyAgencyOver &&
+      agencyUsages.some((u) => u.limitMinutes > 0 && u.workMinutes >= u.limitMinutes * 0.9);
+
+    rows.push({
+      weekStart,
+      weekEnd,
+      selfWorkMinutes,
+      otherWorkMinutes,
+      agencyUsages,
+      hasAnyAgencyOver,
+      hasAnyAgencyNearFull,
+      days,
+    });
+  }
+
+  return rows;
+}
+
+export type RoutineLimitMode = 'skip' | 'clamp' | 'allow';
+
+export interface RoutineSkipInfo {
+  date: string;
+  routineTitle: string;
+  reason: string;
+}
+
+export interface RoutineGenerationPreview {
+  proposedEntries: PlanEntry[];
+  skipped: RoutineSkipInfo[];
+  adjustedCount: number;
+  totalMinutes: number;
+}
+
+export function generateRoutinePreview(
+  routines: WeeklyRoutine[],
+  yearMonth: string,
+  existingEntries: PlanEntry[],
+  settings: AppSettings,
+  options: {
+    limitMode: RoutineLimitMode;
+    clientIdFilter?: string;
+  },
+): RoutineGenerationPreview {
+  const activeRoutines = routines.filter(
+    (r) =>
+      r.active &&
+      r.weekdays.length > 0 &&
+      (!options.clientIdFilter || r.clientId === options.clientIdFilter),
+  );
+
+  const monthDates = getMonthDates(yearMonth);
+  const simulatedEntries = [...existingEntries];
+  const proposedEntries: PlanEntry[] = [];
+  const skipped: RoutineSkipInfo[] = [];
+  let adjustedCount = 0;
+  let totalMinutes = 0;
+
+  for (const date of monthDates) {
+    const weekday = getWeekday(date);
+    const holidayName = getStatutoryHolidayName(date, settings);
+
+    for (const routine of activeRoutines) {
+      if (!routine.weekdays.includes(weekday)) continue;
+
+      if (routine.skipHolidays && (holidayName !== null || weekday === 0)) {
+        skipped.push({
+          date,
+          routineTitle: routine.title,
+          reason: holidayName ? `공휴일 제외(${holidayName})` : '일요일 제외',
+        });
+        continue;
+      }
+
+      const agency = getAgencyForEntry(routine.agencyId, settings);
+      let candidate: PlanEntry = {
+        id: `routine-${routine.id}-${date}`,
+        clientId: routine.clientId,
+        date,
+        startTime: routine.startTime,
+        endTime: routine.endTime,
+        breakMinutes: routine.breakMinutes,
+        category: routine.category,
+        activityDetails: routine.activityDetails,
+        tags: [...routine.tags],
+        note: '',
+        workerRole: routine.workerRole ?? 'self',
+        agencyId: agency.id,
+        coworkerId: routine.coworkerId,
+        coworkerName: routine.coworkerName,
+        fromRoutineId: routine.id,
+      };
+
+      const validation = validatePlanEntry(candidate, simulatedEntries, settings);
+
+      if (!validation.validTime) {
+        skipped.push({
+          date,
+          routineTitle: routine.title,
+          reason: '유효하지 않은 시간 설정',
+        });
+        continue;
+      }
+
+      if (validation.selfOverlaps.length > 0) {
+        skipped.push({
+          date,
+          routineTitle: routine.title,
+          reason: '본인 기존 일정과 시간 중복',
+        });
+        continue;
+      }
+
+      if (candidate.workerRole === 'other' && validation.coworkerOverlaps.length > 0) {
+        skipped.push({
+          date,
+          routineTitle: routine.title,
+          reason: '같은 이용자의 기존 일정과 시간 중복',
+        });
+        continue;
+      }
+
+      if (
+        candidate.workerRole !== 'other' &&
+        options.limitMode !== 'allow' &&
+        (validation.exceedsAgencyDailyLimit || validation.exceedsAgencyWeeklyLimit)
+      ) {
+        const availableMinutes = Math.min(
+          validation.dailyRemainingBefore,
+          validation.weeklyRemainingBefore,
+        );
+
+        if (options.limitMode === 'skip' || availableMinutes < 30) {
+          const reasonParts: string[] = [];
+          if (validation.exceedsAgencyDailyLimit) {
+            reasonParts.push(`${agency.shortName} 일 ${agency.dailyLimitHours}h 초과`);
+          }
+          if (validation.exceedsAgencyWeeklyLimit) {
+            reasonParts.push(`${agency.shortName} 주 ${agency.weeklyLimitHours}h 초과`);
+          }
+          skipped.push({
+            date,
+            routineTitle: routine.title,
+            reason: reasonParts.join(' · '),
+          });
+          continue;
+        }
+
+        const startMin = parseTimeToMinutes(candidate.startTime);
+        const adjustedBreak = Math.min(
+          candidate.breakMinutes,
+          Math.max(0, availableMinutes >= 270 ? candidate.breakMinutes : 0),
+        );
+        const newEndMin = startMin + availableMinutes + adjustedBreak;
+        if (newEndMin > 1440) {
+          skipped.push({
+            date,
+            routineTitle: routine.title,
+            reason: '자정 이후 시간 조정 불가',
+          });
+          continue;
+        }
+
+        candidate = {
+          ...candidate,
+          endTime: minutesToTimeString(newEndMin),
+          breakMinutes: adjustedBreak,
+          note: `${agency.shortName} 한도 맞춤 조정`,
+        };
+        const recheck = validatePlanEntry(candidate, simulatedEntries, settings);
+        if (recheck.selfOverlaps.length > 0) {
+          skipped.push({
+            date,
+            routineTitle: routine.title,
+            reason: '조정된 시간이 본인 일정과 중복',
+          });
+          continue;
+        }
+        adjustedCount += 1;
+      }
+
+      const b = calculateEntryBreakdown(candidate, settings);
+      totalMinutes += b.workMinutes;
+      simulatedEntries.push(candidate);
+      proposedEntries.push(candidate);
+    }
+  }
+
+  return {
+    proposedEntries,
+    skipped,
+    adjustedCount,
+    totalMinutes,
+  };
+}
