@@ -1,4 +1,5 @@
 import { CalendarHeart, ChevronLeft, ChevronRight } from 'lucide-react';
+import { getAppConfig } from '../config/appConfig.ts';
 import type { AppSettings, Client, PlanEntry } from '../types/plan.ts';
 import {
   buildCalendarWeeks,
@@ -28,6 +29,7 @@ export function TopHeader({
   settings,
 }: TopHeaderProps) {
   const [year, month] = yearMonth.split('-').map(Number);
+  const { isDevBuild, branch } = getAppConfig();
 
   const monthEntries = entries.filter(
     (e) =>
@@ -62,6 +64,15 @@ export function TopHeader({
         <div className="brand-title">
           <CalendarHeart size={18} />
           <span>활동지원</span>
+          {isDevBuild && (
+            <span
+              className="badge badge-warn"
+              title={`개발 브랜치 빌드 (${branch})`}
+              style={{ fontSize: 9, padding: '1px 5px', lineHeight: 1.2 }}
+            >
+              DEV
+            </span>
+          )}
         </div>
 
         {clients.length > 0 && (
