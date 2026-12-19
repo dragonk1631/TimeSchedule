@@ -1,6 +1,7 @@
 import {
   Building2,
   CalendarPlus,
+  Crown,
   Download,
   Plus,
   Settings,
@@ -10,10 +11,12 @@ import {
   Users,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { useAuth } from '../context/AuthContext.tsx';
 import type { Agency, AppDataState, AppSettings, Coworker } from '../types/plan.ts';
 import { AGENCY_COLORS } from '../types/plan.ts';
 import { createId, createInitialEmptyState, createSampleState } from '../storage/usePlanStore.ts';
 import { downloadTextFile, parseBackupJson, serializeBackupJson } from '../utils/export.ts';
+import { AccountPanel } from './AccountPanel.tsx';
 
 interface SettingsTabProps {
   state: AppDataState;
@@ -22,7 +25,7 @@ interface SettingsTabProps {
   onReplaceAllState: (next: AppDataState) => void;
 }
 
-type SettingsSubTab = 'agency' | 'coworker' | 'wage' | 'backup';
+type SettingsSubTab = 'agency' | 'coworker' | 'wage' | 'account' | 'backup';
 
 export function SettingsTab({
   state,
@@ -30,6 +33,7 @@ export function SettingsTab({
   onUpdateSettings,
   onReplaceAllState,
 }: SettingsTabProps) {
+  const { checkLimit } = useAuth();
   const { settings } = state;
   const [subTab, setSubTab] = useState<SettingsSubTab>('agency');
   const [newAgencyName, setNewAgencyName] = useState('');
@@ -51,6 +55,11 @@ export function SettingsTab({
   const handleAddExtraAgency = () => {
     const cleanName = newAgencyName.trim();
     if (!cleanName) return;
+    const limit = checkLimit('maxAgencies', settings.agencies.length);
+    if (!limit.allowed) {
+      setMessage(limit.reason);
+      return;
+    }
     const idx = settings.agencies.length;
     const newAgency: Agency = {
       id: createId('agency'),
@@ -95,6 +104,11 @@ export function SettingsTab({
   const handleAddCoworker = () => {
     const cleanName = newCoworkerName.trim();
     if (!cleanName) return;
+    const limit = checkLimit('maxCoworkers', settings.coworkers.length);
+    if (!limit.allowed) {
+      setMessage(limit.reason);
+      return;
+    }
     const nextCoworker: Coworker = {
       id: createId('cw'),
       name: cleanName,
@@ -196,14 +210,21 @@ export function SettingsTab({
           className={`seg-tab ${subTab === 'wage' ? 'active' : ''}`}
           onClick={() => setSubTab('wage')}
         >
-          <Settings size={13} /> 급여·공휴일
+          <Settings size={13} /> 급여
+        </button>
+        <button
+          type="button"
+          className={`seg-tab ${subTab === 'account' ? 'active' : ''}`}
+          onClick={() => setSubTab('account')}
+        >
+          <Crown size={13} /> 계정·플랜
         </button>
         <button
           type="button"
           className={`seg-tab ${subTab === 'backup' ? 'active' : ''}`}
           onClick={() => setSubTab('backup')}
         >
-          <Download size={13} /> 백업·체험
+          <Download size={13} /> 백업
         </button>
       </div>
 
@@ -615,6 +636,8 @@ export function SettingsTab({
             </div>
           </>
         )}
+
+        {subTab === 'account' && <AccountPanel onMessage={setMessage} />}
 
         {subTab === 'backup' && (
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

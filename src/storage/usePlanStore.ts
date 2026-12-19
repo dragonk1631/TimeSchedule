@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { defaultPlanRepository } from '../services/storage/planRepository.ts';
 import type {
   Agency,
   AppDataState,
@@ -10,7 +11,6 @@ import type {
 } from '../types/plan.ts';
 import { AGENCY_COLORS, CLIENT_COLORS } from '../types/plan.ts';
 
-const STORAGE_KEY = 'activity-support-planner:v1';
 const WEEK_SUN_MIGRATION_KEY = 'activity-support-planner:migrated-sun-v1';
 const OPTIN_MIGRATION_KEY = 'activity-support-planner:optin-v2';
 
@@ -345,15 +345,10 @@ function normalizeState(rawState: Partial<AppDataState>): AppDataState {
   };
 }
 
-function loadSavedState(): AppDataState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialEmptyState();
-    const parsed = JSON.parse(raw) as Partial<AppDataState>;
-    return normalizeState(parsed);
-  } catch {
-    return createInitialEmptyState();
-  }
+function loadSavedState(userId: string): AppDataState {
+  const saved = defaultPlanRepository.load(userId);
+  if (!saved) return createInitialEmptyState();
+  return normalizeState(saved);
 }
 
 export function createId(prefix: string): string {
@@ -363,16 +358,12 @@ export function createId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-export function usePlanStore() {
-  const [state, setState] = useState<AppDataState>(loadSavedState);
+export function usePlanStore(userId = 'guest') {
+  const [state, setState] = useState<AppDataState>(() => loadSavedState(userId));
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // localStorage quota exceeded or unavailable
-    }
-  }, [state]);
+    defaultPlanRepository.save(userId, state);
+  }, [userId, state]);
 
   const upsertClient = (client: Client) => {
     setState((prev) => {

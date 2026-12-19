@@ -1,6 +1,7 @@
 import { toPng } from 'html-to-image';
 import { Copy, FileSpreadsheet, Image as ImageIcon, Printer } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { useAuth } from '../context/AuthContext.tsx';
 import type { AppSettings, Client, PlanEntry } from '../types/plan.ts';
 import { ACTIVITY_CATEGORY_SHORT } from '../types/plan.ts';
 import {
@@ -35,6 +36,7 @@ export function ExportTab({
   entries,
   settings,
 }: ExportTabProps) {
+  const { canUse } = useAuth();
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const [showEstimatedPay, setShowEstimatedPay] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
@@ -86,6 +88,10 @@ export function ExportTab({
   };
 
   const handleDownloadPng = async () => {
+    if (!canUse('export_png_image')) {
+      setExportStatus('PNG 이미지 저장은 프로(Pro) 플랜 기능입니다.');
+      return;
+    }
     if (!sheetRef.current) return;
     try {
       setExportStatus('이미지를 생성하고 있습니다...');
@@ -104,6 +110,10 @@ export function ExportTab({
   };
 
   const handleDownloadCsv = () => {
+    if (!canUse('export_csv_excel')) {
+      setExportStatus('엑셀(CSV) 저장은 프로(Pro) 플랜 기능입니다.');
+      return;
+    }
     const csv = buildMonthlyCsv(
       activeClient,
       monthEntries,

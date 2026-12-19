@@ -6,6 +6,7 @@ import { ExportTab } from './components/ExportTab.tsx';
 import { RoutineTab } from './components/RoutineTab.tsx';
 import { SettingsTab } from './components/SettingsTab.tsx';
 import { TopHeader } from './components/TopHeader.tsx';
+import { useAuth } from './context/AuthContext.tsx';
 import { createSampleState, usePlanStore } from './storage/usePlanStore.ts';
 import { formatDateParts } from './utils/holidays.ts';
 
@@ -32,6 +33,7 @@ function shiftYearMonth(yearMonth: string, offset: number): string {
 }
 
 export function App() {
+  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<TabKey>('calendar');
   const [yearMonth, setYearMonth] = useState<string>(getInitialYearMonth);
   const [selectedDate, setSelectedDate] = useState<string>(() =>
@@ -51,7 +53,7 @@ export function App() {
     deleteRoutine,
     updateSettings,
     replaceAllState,
-  } = usePlanStore();
+  } = usePlanStore(user.id);
 
   const handleChangeMonth = (offset: number) => {
     const nextYm = shiftYearMonth(yearMonth, offset);

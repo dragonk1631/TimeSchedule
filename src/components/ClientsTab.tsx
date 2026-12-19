@@ -1,5 +1,6 @@
 import { Edit3, Plus, Trash2, UserCheck, Users, X } from 'lucide-react';
 import { useState } from 'react';
+import { useAuth } from '../context/AuthContext.tsx';
 import type { AppSettings, Client, PlanEntry } from '../types/plan.ts';
 import { CLIENT_COLORS } from '../types/plan.ts';
 import { createId } from '../storage/usePlanStore.ts';
@@ -71,8 +72,10 @@ export function ClientsTab({
   onDeleteClient,
   onSelectClientFilter,
 }: ClientsTabProps) {
+  const { checkLimit } = useAuth();
   const [editingDraft, setEditingDraft] = useState<ClientDraft | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const [limitNotice, setLimitNotice] = useState<string | null>(null);
 
   const monthEntries = entries.filter((e) => e.date.startsWith(yearMonth));
   const fallbackAgencyId = settings.agencies[0]?.id ?? 'agency-1';
@@ -80,6 +83,12 @@ export function ClientsTab({
   const hasCoworkers = settings.coworkers.length > 0;
 
   const openCreate = () => {
+    const limit = checkLimit('maxClients', clients.length);
+    if (!limit.allowed) {
+      setLimitNotice(limit.reason);
+      return;
+    }
+    setLimitNotice(null);
     setIsNew(true);
     setEditingDraft(toDraft(undefined, clients.length, fallbackAgencyId));
   };
@@ -122,6 +131,11 @@ export function ClientsTab({
             <Plus size={14} /> 이용자 추가
           </button>
         </div>
+        {limitNotice && (
+          <div className="alert alert-warn" style={{ marginTop: 8 }}>
+            <span>{limitNotice}</span>
+          </div>
+        )}
       </div>
 
       <div className="scroll-list">
