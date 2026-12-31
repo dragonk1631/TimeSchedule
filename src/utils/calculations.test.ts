@@ -358,4 +358,14 @@ test('필수 휴게시간(4h↑ 30분 / 8h↑ 60분) 및 휴일 1.5배 최대 4�
   const multiSummary = summarizeEntries([sunA, sunB], baseSettings);
   assert.equal(multiSummary.totalWorkMinutes, 360);
   assert.equal(multiSummary.totalWeightedWorkMinutes, 480); // 총 8h
+
+  // 두 기관 분할(일요일 A기관 4h + B기관 4h): 기관별 독립 4h 상한이므로 양쪽 모두 1.5배 적용 (6h + 6h = 12h)
+  const sunAgency1: PlanEntry = { ...sun6h, id: 'sa1', agencyId: 'agency-1', startTime: '09:00', endTime: '13:30', breakMinutes: 30 };
+  const sunAgency2: PlanEntry = { ...sun6h, id: 'sa2', agencyId: 'agency-2', startTime: '13:30', endTime: '18:00', breakMinutes: 30 };
+  const splitMap = buildEntryBreakdownMap([sunAgency1, sunAgency2], baseSettings);
+  assert.equal(splitMap['sa1'].weightedWorkMinutes, 360); // 4h -> 6h
+  assert.equal(splitMap['sa2'].weightedWorkMinutes, 360); // 4h -> 6h
+  const splitSummary = summarizeEntries([sunAgency1, sunAgency2], baseSettings);
+  assert.equal(splitSummary.totalWorkMinutes, 480); // 실근로 8h
+  assert.equal(splitSummary.totalWeightedWorkMinutes, 720); // 통합 환산 12h
 });

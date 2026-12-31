@@ -200,6 +200,7 @@ export function EntryModal({
     allEntries,
     date,
     workerRole,
+    agencyId,
     settings,
     activeEditEntry?.id,
   );

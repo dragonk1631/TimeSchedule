@@ -385,10 +385,6 @@ export function CalendarTab({
                         <div className="cal-times-block" />
                       )}
 
-                      {displayEntries.length > 1 && (
-                        <span className="cal-more-badge">+{displayEntries.length - 1}</span>
-                      )}
-
                       {/* 하단 좌측: 통합 탭에서 본인+타지원사 모두 있는 날의 보조 타지원사 배지 */}
                       {((!showOtherAsPrimary && dayOtherMins > 0) || uniqueClientIds.length > 1) && (
                         <div className="cal-day-bottom">

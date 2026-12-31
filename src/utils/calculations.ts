@@ -228,7 +228,9 @@ export function buildEntryBreakdownMap(
   const map: Record<string, EntryBreakdown> = {};
 
   for (const entry of sorted) {
-    const key = `${entry.date}:${entry.workerRole ?? 'self'}`;
+    const role = entry.workerRole ?? 'self';
+    const agencyKey = role === 'other' ? entry.coworkerId ?? 'other' : getAgencyForEntry(entry.agencyId, settings).id;
+    const key = `${entry.date}:${role}:${agencyKey}`;
     const alreadyUsed = usedByDateAndRole[key] ?? 0;
     const b = calculateEntryBreakdown(entry, settings, alreadyUsed);
     usedByDateAndRole[key] = alreadyUsed + b.holidayBonusMinutes;
@@ -242,16 +244,20 @@ export function getAlreadyHolidayBonusedMinutesForDate(
   entries: PlanEntry[],
   date: string,
   workerRole: PlanEntry['workerRole'],
+  agencyId: string | undefined,
   settings: AppSettings,
   ignoreEntryId?: string,
 ): number {
   const targetRole = workerRole ?? 'self';
-  const sameDay = entries.filter(
-    (e) =>
-      e.date === date &&
-      (e.workerRole ?? 'self') === targetRole &&
-      e.id !== ignoreEntryId,
-  );
+  const targetAgencyId = getAgencyForEntry(agencyId, settings).id;
+  const sameDay = entries.filter((e) => {
+    if (e.date !== date || e.id === ignoreEntryId) return false;
+    if ((e.workerRole ?? 'self') !== targetRole) return false;
+    if (targetRole === 'self') {
+      return getAgencyForEntry(e.agencyId, settings).id === targetAgencyId;
+    }
+    return true;
+  });
   const map = buildEntryBreakdownMap(sameDay, settings);
   return sameDay.reduce((sum, e) => sum + (map[e.id]?.holidayBonusMinutes ?? 0), 0);
 }
