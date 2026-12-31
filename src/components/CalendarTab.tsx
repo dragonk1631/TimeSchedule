@@ -6,7 +6,6 @@ import {
   WEEKDAY_NAMES_KO,
   buildCalendarWeeks,
   calculateEntryBreakdown,
-  formatCompactTimeRange,
   formatHours,
   formatHoursWithHoliday,
   getAgencyForEntry,
@@ -303,12 +302,13 @@ export function CalendarTab({
                   const isSelected = dateStr === selectedDate;
                   const uniqueClientIds = Array.from(new Set(dayEntries.map((e) => e.clientId)));
                   const firstEntry = dayEntries[0];
+                  const bgClass = isHoliday || wd === 0 ? 'sun-bg' : wd === 6 ? 'sat-bg' : '';
 
                   return (
                     <button
                       key={dateStr}
                       type="button"
-                      className={`cal-day ${isSelected ? 'selected' : ''} ${isOverDaily ? 'over-limit' : ''}`}
+                      className={`cal-day ${bgClass} ${isSelected ? 'selected' : ''} ${isOverDaily ? 'over-limit' : ''}`}
                       onClick={() => {
                         onSelectDate(dateStr);
                         setCopyFeedback(null);
@@ -316,50 +316,56 @@ export function CalendarTab({
                         setModalOpen(true);
                       }}
                     >
-                      <span
-                        className={`cal-day-num ${holidayName || wd === 0 ? 'holiday' : wd === 6 ? 'sat' : ''}`}
-                      >
-                        {dayNum}
-                      </span>
+                      {/* 상단: 날짜(좌) + 총 시간 / 휴일1.5배 괄호 표기(우) */}
+                      <div className="cal-day-top">
+                        <span
+                          className={`cal-day-num ${holidayName || wd === 0 ? 'holiday' : wd === 6 ? 'sat' : ''}`}
+                        >
+                          {dayNum}
+                        </span>
+                        {daySelfMins > 0 && (
+                          <span
+                            className={`cal-hours-pill ${isOverDaily ? 'over' : isHoliday ? 'holiday-weighted' : ''}`}
+                          >
+                            {formatHoursWithHoliday(daySelfMins, daySelfWeightedMins, isHoliday)}
+                          </span>
+                        )}
+                      </div>
 
                       {holidayName && <span className="cal-holiday-dot">{holidayName}</span>}
 
-                      {firstEntry && (
-                        <span className="cal-time-range">
-                          {formatCompactTimeRange(firstEntry.startTime, firstEntry.endTime)}
-                          {dayEntries.length > 1 ? `+${dayEntries.length - 1}` : ''}
-                        </span>
-                      )}
-
-                      {(daySelfMins > 0 || dayOtherMins > 0) && (
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
-                          {daySelfMins > 0 && (
-                            <span
-                              className={`cal-hours-pill ${isOverDaily ? 'over' : isHoliday ? 'holiday-weighted' : ''}`}
-                            >
-                              {formatHoursWithHoliday(daySelfMins, daySelfWeightedMins, isHoliday)}
-                            </span>
-                          )}
-                          {dayOtherMins > 0 && (
-                            <span className="cal-hours-pill other">
-                              타{formatHoursWithHoliday(dayOtherMins, dayOtherWeightedMins, isHoliday)}
-                            </span>
-                          )}
+                      {/* 중앙: 시작·종료 시각을 크게 2줄로 선명하게 표시 */}
+                      {firstEntry ? (
+                        <div className="cal-times-block">
+                          <span className="cal-time-start">{firstEntry.startTime}</span>
+                          <span className="cal-time-end">
+                            {firstEntry.endTime}
+                            {dayEntries.length > 1 ? `+${dayEntries.length - 1}` : ''}
+                          </span>
                         </div>
+                      ) : (
+                        <div className="cal-times-block" />
                       )}
 
-                      <div className="cal-client-dots">
-                        {uniqueClientIds.slice(0, 3).map((cid) => (
-                          <span
-                            key={cid}
-                            className="color-dot"
-                            style={{
-                              width: 4,
-                              height: 4,
-                              background: clientsById[cid]?.color ?? '#0f766e',
-                            }}
-                          />
-                        ))}
+                      {/* 하단: 타지원사 시간 또는 이용자 구분 점 */}
+                      <div className="cal-day-bottom">
+                        {dayOtherMins > 0 ? (
+                          <span className="cal-hours-pill other">
+                            타{formatHoursWithHoliday(dayOtherMins, dayOtherWeightedMins, isHoliday)}
+                          </span>
+                        ) : (
+                          uniqueClientIds.slice(0, 3).map((cid) => (
+                            <span
+                              key={cid}
+                              className="color-dot"
+                              style={{
+                                width: 4,
+                                height: 4,
+                                background: clientsById[cid]?.color ?? '#0f766e',
+                              }}
+                            />
+                          ))
+                        )}
                       </div>
                     </button>
                   );

@@ -507,14 +507,23 @@ button {
   min-height: 0;
   height: 100%;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--surface);
-  padding: 3px 2px;
+  padding: 3px 3px 2px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
   overflow: hidden;
+  text-align: left;
+}
+
+.cal-day.sun-bg {
+  background: #fffafb;
+}
+
+.cal-day.sat-bg {
+  background: #f8fbff;
 }
 
 .cal-day.empty {
@@ -533,10 +542,18 @@ button {
   background: var(--danger-bg);
 }
 
+.cal-day-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  width: 100%;
+}
+
 .cal-day-num {
   font-size: 11px;
-  font-weight: 700;
-  line-height: 1.1;
+  font-weight: 800;
+  line-height: 1;
 }
 
 .cal-day-num.holiday {
@@ -549,22 +566,25 @@ button {
 
 .cal-holiday-dot {
   font-size: 8px;
+  font-weight: 600;
   color: var(--holiday);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1;
+  line-height: 1.05;
+  text-align: left;
 }
 
 .cal-hours-pill {
-  font-size: 10px;
-  font-weight: 700;
-  padding: 1px 4px;
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 3px;
   border-radius: 4px;
   background: var(--primary-soft);
   color: #115e59;
-  line-height: 1.15;
+  line-height: 1.1;
+  white-space: nowrap;
 }
 
 .cal-hours-pill.over {
@@ -575,25 +595,50 @@ button {
 .cal-hours-pill.other {
   background: #e2e8f0;
   color: #334155;
+  font-size: 8px;
+  padding: 0 3px;
 }
 
-.cal-time-range {
-  font-size: 9px;
-  font-weight: 600;
-  color: var(--text-muted);
-  line-height: 1.1;
-  letter-spacing: -0.3px;
+.cal-times-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 0;
+  line-height: 1.12;
+  margin: 1px 0;
+}
+
+.cal-time-start {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #0f172a;
+  letter-spacing: -0.4px;
   white-space: nowrap;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.cal-time-end {
+  font-size: 10px;
+  font-weight: 700;
+  color: #475569;
+  letter-spacing: -0.4px;
+  white-space: nowrap;
 }
 
 .cal-hours-pill.holiday-weighted {
   background: #ffe4e6;
   color: #be123c;
-  font-size: 9px;
+  font-size: 8.5px;
   padding: 1px 3px;
+}
+
+.cal-day-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 6px;
 }
 
 .cal-client-dots {
