@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Building2,
   CheckCircle2,
   Edit3,
@@ -26,6 +27,7 @@ import {
 import { createId } from '../storage/usePlanStore.ts';
 import {
   WEEKDAY_NAMES_KO,
+  calculateEntryBreakdown,
   formatHours,
   generateOptimalMonthlyPlan,
   generateRoutinePreview,
@@ -37,6 +39,7 @@ import {
   type RoutineLimitMode,
 } from '../utils/calculations.ts';
 import { getCoworkerDisplayName } from '../utils/export.ts';
+import { getMonthDates, getStatutoryHolidayName, getWeekday } from '../utils/holidays.ts';
 
 interface RoutineTabProps {
   yearMonth: string;
@@ -53,6 +56,67 @@ interface RoutineTabProps {
 }
 
 type RoutineSubTab = 'optimal' | 'weekly';
+
+function buildPlannedCoworkerEntries(params: {
+  enabled: boolean;
+  clientId: string;
+  yearMonth: string;
+  coworkerId: string;
+  coworkerName: string;
+  weekdays: number[];
+  startTime: string;
+  endTime: string;
+  breakMinutes: number;
+  skipHolidays: boolean;
+  agencyId: string;
+  existingEntries: PlanEntry[];
+  settings: AppSettings;
+}): PlanEntry[] {
+  if (!params.enabled || params.weekdays.length === 0) return [];
+  const monthDates = getMonthDates(params.yearMonth);
+  const created: PlanEntry[] = [];
+
+  for (const date of monthDates) {
+    const wd = getWeekday(date);
+    if (!params.weekdays.includes(wd)) continue;
+    if (params.skipHolidays && getStatutoryHolidayName(date, params.settings) !== null) {
+      continue;
+    }
+    const alreadyExists = params.existingEntries.some(
+      (e) =>
+        e.date === date &&
+        e.clientId === params.clientId &&
+        e.workerRole === 'other' &&
+        e.startTime === params.startTime &&
+        e.endTime === params.endTime,
+    );
+    if (alreadyExists) continue;
+
+    const candidate: PlanEntry = {
+      id: `auto-cw-${date}-${params.coworkerId}`,
+      clientId: params.clientId,
+      date,
+      startTime: params.startTime,
+      endTime: params.endTime,
+      breakMinutes: params.breakMinutes,
+      category: 'physical',
+      activityDetails: '타지원사 자동배정',
+      tags: [],
+      note: `타:${params.coworkerName}`,
+      workerRole: 'other',
+      agencyId: params.agencyId,
+      coworkerId: params.coworkerId,
+      coworkerName: params.coworkerName,
+      fromRoutineId: 'optimal-auto',
+    };
+
+    const b = calculateEntryBreakdown(candidate, params.settings);
+    if (b.workMinutes > 0) {
+      created.push(candidate);
+    }
+  }
+  return created;
+}
 
 export function RoutineTab({
   yearMonth,
@@ -73,6 +137,9 @@ export function RoutineTab({
   const [preview, setPreview] = useState<RoutineGenerationPreview | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const hasExtraAgencies = settings.agencies.length > 1;
+  const hasCoworkers = settings.coworkers.length > 0;
+
   // 바우처 기반 최적 시간표 자동 배정 상태
   const [optClientId, setOptClientId] = useState<string>(
     selectedClientId !== 'ALL'
@@ -80,15 +147,25 @@ export function RoutineTab({
       : (clients.find((c) => c.active) ?? clients[0])?.id ?? '',
   );
   const [optStartTime, setOptStartTime] = useState('09:00');
-  const [optDailyHours, setOptDailyHours] = useState<number>(settings.agencies.length > 1 ? 10 : 8);
+  const [optDailyHours, setOptDailyHours] = useState<number>(hasExtraAgencies ? 10 : 8);
   const [optWeekdays, setOptWeekdays] = useState<number[]>([1, 2, 3, 4, 5]);
   const [optSkipHolidays, setOptSkipHolidays] = useState(true);
   const [optCrossBreak, setOptCrossBreak] = useState<number>(60);
-  const [optSharePct, setOptSharePct] = useState<number>(50); // 첫 번째 기관 배분 비율 (0~100%)
-  const [optPreview, setOptPreview] = useState<OptimalPlanResult | null>(null);
+  const [optSharePct, setOptSharePct] = useState<number>(50);
+  const [optPreview, setOptPreview] = useState<{
+    plan: OptimalPlanResult;
+    coworkerEntries: PlanEntry[];
+    coworkerWeightedMinutes: number;
+  } | null>(null);
 
-  const hasExtraAgencies = settings.agencies.length > 1;
-  const hasCoworkers = settings.coworkers.length > 0;
+  // 타 활동지원사 자동배정 입력 상태 (등록된 타 지원사가 있을 때만 노출)
+  const [cwInclude, setCwInclude] = useState<boolean>(hasCoworkers);
+  const [cwId, setCwId] = useState<string>(settings.coworkers[0]?.id ?? '');
+  const [cwWeekdays, setCwWeekdays] = useState<number[]>([0, 6]);
+  const [cwStartTime, setCwStartTime] = useState('10:00');
+  const [cwEndTime, setCwEndTime] = useState('16:00');
+  const [cwBreakMinutes, setCwBreakMinutes] = useState<number>(30);
+  const [cwSkipHolidays, setCwSkipHolidays] = useState(false);
 
   const orderedWeekdays =
     settings.weekStartsOn === 0 ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6, 0];
@@ -99,20 +176,47 @@ export function RoutineTab({
   const activeOptClient =
     clientsById[optClientId] ?? clients.find((c) => c.active) ?? clients[0] ?? null;
 
+  const agencyA = settings.agencies[0];
+  const agencyB = settings.agencies[1] ?? null;
+
+  const selectedCoworker =
+    settings.coworkers.find((c) => c.id === cwId) ?? settings.coworkers[0] ?? null;
+
   const clientMonthEntries = activeOptClient
     ? entries.filter((e) => e.date.startsWith(yearMonth) && e.clientId === activeOptClient.id)
     : [];
   const clientSummary = summarizeEntries(clientMonthEntries, settings);
+
+  // 이번에 새로 입력한 타 지원사 시간 미리 계산
+  const plannedCwEntries =
+    activeOptClient && hasCoworkers && cwInclude && selectedCoworker
+      ? buildPlannedCoworkerEntries({
+          enabled: true,
+          clientId: activeOptClient.id,
+          yearMonth,
+          coworkerId: selectedCoworker.id,
+          coworkerName: selectedCoworker.name,
+          weekdays: cwWeekdays,
+          startTime: cwStartTime,
+          endTime: cwEndTime,
+          breakMinutes: cwBreakMinutes,
+          skipHolidays: cwSkipHolidays,
+          agencyId: agencyA.id,
+          existingEntries: entries,
+          settings,
+        })
+      : [];
+  const plannedCwSummary = summarizeEntries(plannedCwEntries, settings);
+
   const voucherTotalMinutes = activeOptClient
     ? Math.round(getClientVoucherTotalHours(activeOptClient) * 60)
     : 0;
-  const remainingTargetMinutes = Math.max(
-    0,
-    voucherTotalMinutes - clientSummary.otherWeightedWorkMinutes - clientSummary.selfWeightedWorkMinutes,
-  );
-
-  const agencyA = settings.agencies[0];
-  const agencyB = settings.agencies[1] ?? null;
+  const usedBeforeSelfPlanMinutes =
+    clientSummary.otherWeightedWorkMinutes +
+    plannedCwSummary.otherWeightedWorkMinutes +
+    clientSummary.selfWeightedWorkMinutes;
+  const overflowMinutes = Math.max(0, usedBeforeSelfPlanMinutes - voucherTotalMinutes);
+  const remainingTargetMinutes = Math.max(0, voucherTotalMinutes - usedBeforeSelfPlanMinutes);
 
   const targetAMinutes = agencyB
     ? Math.round((remainingTargetMinutes * optSharePct) / 100 / 30) * 30
@@ -152,18 +256,21 @@ export function RoutineTab({
   };
 
   const handleRunOptimalPreview = () => {
-    if (!activeOptClient || remainingTargetMinutes < 60 || optWeekdays.length === 0) return;
+    if (!activeOptClient) return;
+    const baseEntriesWithCw = [...entries, ...plannedCwEntries];
     const targets = agencyB
       ? [
           { agencyId: agencyA.id, targetWeightedMinutes: targetAMinutes },
           { agencyId: agencyB.id, targetWeightedMinutes: targetBMinutes },
         ].filter((t) => t.targetWeightedMinutes > 0)
-      : [{ agencyId: agencyA.id, targetWeightedMinutes: remainingTargetMinutes }];
+      : remainingTargetMinutes > 0
+        ? [{ agencyId: agencyA.id, targetWeightedMinutes: remainingTargetMinutes }]
+        : [];
 
     const result = generateOptimalMonthlyPlan(
       activeOptClient,
       yearMonth,
-      entries,
+      baseEntriesWithCw,
       settings,
       targets,
       {
@@ -174,15 +281,25 @@ export function RoutineTab({
         crossBreakMinutes: optCrossBreak,
       },
     );
-    setOptPreview(result);
+    setOptPreview({
+      plan: result,
+      coworkerEntries: plannedCwEntries,
+      coworkerWeightedMinutes: plannedCwSummary.otherWeightedWorkMinutes,
+    });
     setFeedback(null);
   };
 
   const handleApplyOptimal = () => {
-    if (!optPreview || optPreview.proposedEntries.length === 0) return;
-    onApplyEntries(optPreview.proposedEntries);
+    if (!optPreview) return;
+    const combined = [...optPreview.coworkerEntries, ...optPreview.plan.proposedEntries];
+    if (combined.length === 0) return;
+    onApplyEntries(combined);
     setFeedback(
-      `${activeOptClient?.name ?? ''}님 ${yearMonth} 최적 시간표 ${optPreview.usedDays}일치 (${formatHours(optPreview.totalWeightedMinutes)}h)를 달력에 반영했습니다.`,
+      `${activeOptClient?.name ?? ''}님 ${yearMonth} 자동배정 완료 (본인 ${formatHours(optPreview.plan.totalWeightedMinutes)}h${
+        optPreview.coworkerWeightedMinutes > 0
+          ? ` + 타지원사 ${formatHours(optPreview.coworkerWeightedMinutes)}h`
+          : ''
+      })`,
     );
     setOptPreview(null);
   };
@@ -303,30 +420,182 @@ export function RoutineTab({
               </div>
             </div>
 
-            {/* 바우처 잔여 시간 요약 */}
+            {/* 타 활동지원사가 등록되어 있을 때: 타 지원사 시간 먼저 입력 및 차감 */}
+            {hasCoworkers && (
+              <div
+                style={{
+                  background: '#f8fafc',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 8,
+                  padding: '8px 9px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                  fontSize: 12,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: '#334155' }}>
+                    <input
+                      type="checkbox"
+                      checked={cwInclude}
+                      onChange={(e) => {
+                        setCwInclude(e.target.checked);
+                        setOptPreview(null);
+                      }}
+                    />
+                    타 활동지원사 시간 먼저 빼고 배정
+                  </label>
+                  {cwInclude && (
+                    <span className="badge">
+                      {formatHours(plannedCwSummary.otherWeightedWorkMinutes)}h 차감
+                    </span>
+                  )}
+                </div>
+
+                {cwInclude && (
+                  <>
+                    <div className="grid-2">
+                      <select
+                        className="select"
+                        value={selectedCoworker?.id ?? ''}
+                        onChange={(e) => {
+                          setCwId(e.target.value);
+                          setOptPreview(null);
+                        }}
+                      >
+                        {settings.coworkers.map((cw) => (
+                          <option key={cw.id} value={cw.id}>
+                            {cw.name}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        className="select"
+                        value={cwBreakMinutes}
+                        onChange={(e) => {
+                          setCwBreakMinutes(Number(e.target.value));
+                          setOptPreview(null);
+                        }}
+                      >
+                        <option value={0}>휴게 0분</option>
+                        <option value={30}>휴게 30분</option>
+                        <option value={60}>휴게 60분</option>
+                      </select>
+                    </div>
+                    <div className="grid-2">
+                      <div className="field-group">
+                        <label className="field-label" style={{ fontSize: 10 }}>
+                          타지원사 시작
+                        </label>
+                        <input
+                          type="time"
+                          className="input"
+                          value={cwStartTime}
+                          onChange={(e) => {
+                            setCwStartTime(e.target.value);
+                            setOptPreview(null);
+                          }}
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label className="field-label" style={{ fontSize: 10 }}>
+                          타지원사 종료
+                        </label>
+                        <input
+                          type="time"
+                          className="input"
+                          value={cwEndTime}
+                          onChange={(e) => {
+                            setCwEndTime(e.target.value);
+                            setOptPreview(null);
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div className="weekday-picker">
+                      {orderedWeekdays.map((wd) => {
+                        const selected = cwWeekdays.includes(wd);
+                        return (
+                          <button
+                            key={wd}
+                            type="button"
+                            className={`weekday-btn ${selected ? 'selected' : ''}`}
+                            style={
+                              selected
+                                ? { background: '#475569', borderColor: '#475569' }
+                                : undefined
+                            }
+                            onClick={() => {
+                              setCwWeekdays((prev) =>
+                                selected ? prev.filter((d) => d !== wd) : [...prev, wd],
+                              );
+                              setOptPreview(null);
+                            }}
+                          >
+                            {WEEKDAY_NAMES_KO[wd]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}>
+                      <input
+                        type="checkbox"
+                        checked={cwSkipHolidays}
+                        onChange={(e) => {
+                          setCwSkipHolidays(e.target.checked);
+                          setOptPreview(null);
+                        }}
+                      />
+                      타지원사 법정공휴일 제외
+                    </label>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* 바우처 잔여 / 초과 명확 요약 */}
             <div
               style={{
-                background: 'var(--surface-muted)',
-                border: '1px solid var(--border)',
+                background: overflowMinutes > 0 ? 'var(--danger-bg)' : 'var(--surface-muted)',
+                border: `1px solid ${overflowMinutes > 0 ? 'var(--danger-border)' : 'var(--border)'}`,
                 borderRadius: 8,
                 padding: '7px 9px',
                 fontSize: 12,
                 display: 'flex',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 4,
+                flexDirection: 'column',
+                gap: 3,
               }}
             >
-              <span>
-                바우처 <strong>{formatHours(voucherTotalMinutes)}h</strong>
-                {clientSummary.otherWeightedWorkMinutes > 0 &&
-                  ` - 타지원사 ${formatHours(clientSummary.otherWeightedWorkMinutes)}h`}
-                {clientSummary.selfWeightedWorkMinutes > 0 &&
-                  ` - 기존본인 ${formatHours(clientSummary.selfWeightedWorkMinutes)}h`}
-              </span>
-              <strong style={{ color: remainingTargetMinutes > 0 ? '#6d28d9' : 'var(--primary)' }}>
-                남은 배정: {formatHours(remainingTargetMinutes)}h
-              </strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
+                <span>
+                  바우처 <strong>{formatHours(voucherTotalMinutes)}h</strong>
+                  {clientSummary.otherWeightedWorkMinutes + plannedCwSummary.otherWeightedWorkMinutes > 0 &&
+                    ` - 타지원사 ${formatHours(
+                      clientSummary.otherWeightedWorkMinutes +
+                        plannedCwSummary.otherWeightedWorkMinutes,
+                    )}h`}
+                  {clientSummary.selfWeightedWorkMinutes > 0 &&
+                    ` - 기존본인 ${formatHours(clientSummary.selfWeightedWorkMinutes)}h`}
+                </span>
+                {overflowMinutes > 0 ? (
+                  <strong style={{ color: 'var(--danger)' }}>
+                    +{formatHours(overflowMinutes)}h 오버
+                  </strong>
+                ) : (
+                  <strong style={{ color: '#6d28d9' }}>
+                    남은 배정: {formatHours(remainingTargetMinutes)}h
+                  </strong>
+                )}
+              </div>
+              {overflowMinutes > 0 && (
+                <div style={{ color: 'var(--danger)', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <AlertTriangle size={13} />
+                  바우처 {formatHours(voucherTotalMinutes)}h 중{' '}
+                  {formatHours(usedBeforeSelfPlanMinutes)}h 사용 (
+                  {formatHours(overflowMinutes)}h 초과) — 타지원사 시간이나 기존 일정을 줄여주세요.
+                </div>
+              )}
             </div>
 
             {/* 기관이 2곳 이상이면 어느 기관에 얼만큼 더 줄지 배분 */}
@@ -344,7 +613,8 @@ export function RoutineTab({
                 }}
               >
                 <div style={{ fontWeight: 700, color: '#4c1d95' }}>
-                  어느 기관에 얼만큼 배정할까요? ({optSharePct}% : {100 - optSharePct}%)
+                  남은 {formatHours(remainingTargetMinutes)}h 기관별 배분 ({optSharePct}% :{' '}
+                  {100 - optSharePct}%)
                 </div>
                 <input
                   type="range"
@@ -370,7 +640,7 @@ export function RoutineTab({
 
             <div className="grid-2">
               <div className="field-group">
-                <label className="field-label">시작 시각</label>
+                <label className="field-label">내 시작 시각</label>
                 <input
                   type="time"
                   className="input"
@@ -411,7 +681,7 @@ export function RoutineTab({
             </div>
 
             <div className="field-group">
-              <label className="field-label">배정 가능 요일</label>
+              <label className="field-label">내 배정 가능 요일</label>
               <div className="weekday-picker">
                 {orderedWeekdays.map((wd) => {
                   const selected = optWeekdays.includes(wd);
@@ -450,7 +720,10 @@ export function RoutineTab({
                 type="button"
                 className="btn btn-primary"
                 style={{ flex: 1, background: '#6d28d9', borderColor: '#6d28d9' }}
-                disabled={remainingTargetMinutes < 60 || optWeekdays.length === 0}
+                disabled={
+                  (remainingTargetMinutes < 60 && plannedCwEntries.length === 0) ||
+                  optWeekdays.length === 0
+                }
                 onClick={handleRunOptimalPreview}
               >
                 <Sparkles size={15} /> 최적 시간표 자동 생성
@@ -613,16 +886,31 @@ export function RoutineTab({
               </button>
             </div>
             <div style={{ fontSize: 13, fontWeight: 700 }}>
-              총 {optPreview.usedDays}일 · {optPreview.proposedEntries.length}건 배정 (환산{' '}
-              {formatHours(optPreview.totalWeightedMinutes)}h / 실근로{' '}
-              {formatHours(optPreview.totalWorkMinutes)}h)
+              본인 {optPreview.plan.usedDays}일 (환산{' '}
+              {formatHours(optPreview.plan.totalWeightedMinutes)}h / 실근로{' '}
+              {formatHours(optPreview.plan.totalWorkMinutes)}h)
+              {optPreview.coworkerEntries.length > 0 &&
+                ` + 타지원사 ${optPreview.coworkerEntries.length}일 (${formatHours(optPreview.coworkerWeightedMinutes)}h)`}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
+              {optPreview.coworkerEntries.length > 0 && (
+                <div
+                  style={{
+                    border: '1px solid #cbd5e1',
+                    borderLeft: '4px solid #64748b',
+                    borderRadius: 8,
+                    padding: '6px 9px',
+                  }}
+                >
+                  <strong>타지원사 ({selectedCoworker?.name})</strong>:{' '}
+                  {formatHours(optPreview.coworkerWeightedMinutes)}h ({cwStartTime}~{cwEndTime})
+                </div>
+              )}
               {settings.agencies
-                .filter((ag) => optPreview.allocatedByAgency[ag.id])
+                .filter((ag) => optPreview.plan.allocatedByAgency[ag.id])
                 .map((ag) => {
-                  const alloc = optPreview.allocatedByAgency[ag.id];
-                  const rem = optPreview.remainingByAgency[ag.id] ?? 0;
+                  const alloc = optPreview.plan.allocatedByAgency[ag.id];
+                  const rem = optPreview.plan.remainingByAgency[ag.id] ?? 0;
                   return (
                     <div
                       key={ag.id}
@@ -649,7 +937,10 @@ export function RoutineTab({
                 type="button"
                 className="btn btn-primary"
                 style={{ flex: 1, background: '#6d28d9', borderColor: '#6d28d9' }}
-                disabled={optPreview.proposedEntries.length === 0}
+                disabled={
+                  optPreview.plan.proposedEntries.length === 0 &&
+                  optPreview.coworkerEntries.length === 0
+                }
                 onClick={handleApplyOptimal}
               >
                 달력에 확정 반영하기

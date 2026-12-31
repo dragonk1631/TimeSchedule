@@ -6,6 +6,7 @@ import {
   WEEKDAY_NAMES_KO,
   buildCalendarWeeks,
   buildEntryBreakdownMap,
+  formatCompactTimeRange,
   formatHours,
   formatHoursWithHoliday,
   getAgencyForEntry,
@@ -375,7 +376,7 @@ export function CalendarTab({
                         </div>
                       )}
 
-                      {/* 중앙: 통합은 최초 시작~최종 종료 2줄 대형 표시, 개별 기관은 각 파트별 시작~종료 시간 표시 */}
+                      {/* 중앙: 통합은 최초 시작~최종 종료 2줄 대형 표시, 개별 기관은 잘림 없는 축약 파트별 시간 표시 */}
                       {displayEntries.length > 0 ? (
                         activeAgencyObj && displayEntries.length > 1 ? (
                           <div className="cal-parts-list">
@@ -385,7 +386,7 @@ export function CalendarTab({
                               .slice(0, 3)
                               .map((part) => (
                                 <span key={part.id} className="cal-part-line">
-                                  {part.startTime.slice(0, 5)}~{part.endTime.slice(0, 5)}
+                                  {formatCompactTimeRange(part.startTime, part.endTime)}
                                 </span>
                               ))}
                           </div>

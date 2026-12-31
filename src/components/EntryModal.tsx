@@ -882,10 +882,19 @@ export function EntryModal({
                 </span>
                 {selectedClient && (
                   <span>
-                    잔여{' '}
-                    <strong style={{ color: clientRemainingAfterHours < 0 ? 'var(--danger)' : 'var(--primary)' }}>
-                      {clientRemainingAfterHours.toFixed(1)}h
-                    </strong>
+                    {clientRemainingAfterHours >= 0 ? (
+                      <>
+                        잔여{' '}
+                        <strong style={{ color: 'var(--primary)' }}>
+                          {clientRemainingAfterHours.toFixed(1)}h
+                        </strong>
+                      </>
+                    ) : (
+                      <strong style={{ color: 'var(--danger)' }}>
+                        바우처 {clientVoucherTotal}h 중 {clientUsedAfterHours.toFixed(1)}h (+
+                        {Math.abs(clientRemainingAfterHours).toFixed(1)}h 오버)
+                      </strong>
+                    )}
                   </span>
                 )}
               </div>

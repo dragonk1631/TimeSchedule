@@ -210,7 +210,9 @@ export function ClientsTab({
                         color: remaining < 0 ? 'var(--danger)' : 'var(--primary)',
                       }}
                     >
-                      {remaining >= 0 ? `잔여 ${remaining.toFixed(1)}h` : `초과 ${Math.abs(remaining).toFixed(1)}h`}
+                      {remaining >= 0
+                        ? `잔여 ${remaining.toFixed(1)}h`
+                        : `${voucherTotal}h 중 ${totalPlannedHours.toFixed(1)}h (+${Math.abs(remaining).toFixed(1)}h 오버)`}
                     </span>
                   </div>
 

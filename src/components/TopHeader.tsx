@@ -124,7 +124,9 @@ export function TopHeader({
                     : 'var(--primary)',
               }}
             >
-              잔여 {remainingVoucher?.toFixed(1)}h
+              {remainingVoucher !== null && remainingVoucher < 0
+                ? `${voucherHours}h중 ${formatHours(summary.totalWeightedWorkMinutes)}h (+${Math.abs(remainingVoucher).toFixed(1)}h 오버)`
+                : `잔여 ${remainingVoucher?.toFixed(1)}h`}
             </strong>
             )
           </span>
