@@ -3,8 +3,11 @@ import test from 'node:test';
 import type { AppSettings, PlanEntry, WeeklyRoutine } from '../types/plan.ts';
 import {
   calculateEntryBreakdown,
+  formatCompactTimeRange,
+  formatHoursWithHoliday,
   generateRoutinePreview,
   getWeekRange,
+  summarizeEntries,
   validatePlanEntry,
 } from './calculations.ts';
 import { getStatutoryHolidayName, isHolidayDate } from './holidays.ts';
@@ -232,4 +235,45 @@ test('주간 루틴 자동 배정 시 기관별 한도 준수 및 타 지원사 
     (e) => e.agencyId === 'agency-2' && e.date >= '2026-12-06' && e.date <= '2026-12-12',
   );
   assert.equal(week2Agency2.length, 3);
+});
+
+test('일요일·공휴일 1.5배 환산 시간 및 달력 시각 표기 포맷 검증', () => {
+  assert.equal(formatCompactTimeRange('09:00', '13:00'), '09~13');
+  assert.equal(formatCompactTimeRange('09:30', '13:30'), '9:30~13:30');
+
+  const sunEntry: PlanEntry = {
+    id: 'sun-1',
+    clientId: 'c1',
+    date: '2026-12-06', // 일요일
+    startTime: '09:00',
+    endTime: '13:00',
+    breakMinutes: 0,
+    category: 'physical',
+    activityDetails: '',
+    tags: [],
+    note: '',
+    workerRole: 'self',
+    agencyId: 'agency-1',
+  };
+  const sunB = calculateEntryBreakdown(sunEntry, baseSettings);
+  assert.equal(sunB.isHoliday, true);
+  assert.equal(sunB.workMinutes, 240);
+  assert.equal(sunB.weightedWorkMinutes, 360); // 4h * 1.5 = 6h
+  assert.equal(formatHoursWithHoliday(sunB.workMinutes, sunB.weightedWorkMinutes, sunB.isHoliday), '4h(6)');
+
+  const monEntry: PlanEntry = {
+    ...sunEntry,
+    id: 'mon-1',
+    date: '2026-12-07', // 평일 월요일
+    startTime: '09:00',
+    endTime: '13:00',
+  };
+  const monB = calculateEntryBreakdown(monEntry, baseSettings);
+  assert.equal(monB.isHoliday, false);
+  assert.equal(monB.weightedWorkMinutes, 240);
+  assert.equal(formatHoursWithHoliday(monB.workMinutes, monB.weightedWorkMinutes, monB.isHoliday), '4h');
+
+  const summary = summarizeEntries([sunEntry, monEntry], baseSettings);
+  assert.equal(summary.totalWorkMinutes, 480); // 실근로 8h
+  assert.equal(summary.totalWeightedWorkMinutes, 600); // 환산 6h + 4h = 10h
 });

@@ -4,6 +4,7 @@ import {
   WEEKDAY_NAMES_KO,
   calculateEntryBreakdown,
   formatHours,
+  formatHoursWithHoliday,
   getAgencyForEntry,
   getClientVoucherTotalHours,
   summarizeEntries,
@@ -56,8 +57,8 @@ export function buildMonthlyCsv(
     ['활동지원사', settings.workerName || '-'],
     ['이용자', client ? client.name : '전체 이용자'],
     [
-      '총 계획시간',
-      `${formatHours(summary.totalWorkMinutes)}시간 (본인 ${formatHours(summary.selfWorkMinutes)}h / 타지원사 ${formatHours(summary.otherWorkMinutes)}h)`,
+      '총 계획시간(휴일1.5배 반영)',
+      `${formatHours(summary.totalWeightedWorkMinutes)}시간 (실근로 ${formatHours(summary.totalWorkMinutes)}h / 본인 ${formatHours(summary.selfWeightedWorkMinutes)}h / 타지원사 ${formatHours(summary.otherWeightedWorkMinutes)}h)`,
     ],
     [],
     [
@@ -69,6 +70,7 @@ export function buildMonthlyCsv(
       '종료시간',
       '휴게(분)',
       '실제시간(h)',
+      '환산시간(h)',
       '주간(h)',
       '심야(h)',
       '휴일(h)',
@@ -92,6 +94,7 @@ export function buildMonthlyCsv(
       entry.endTime,
       entry.breakMinutes,
       formatHours(b.workMinutes),
+      formatHours(b.weightedWorkMinutes),
       formatHours(b.dayWorkMinutes),
       formatHours(b.nightWorkMinutes),
       formatHours(b.holidayWorkMinutes),
@@ -129,13 +132,13 @@ export function buildKakaoSummaryText(
 
   if (client) {
     const voucher = getClientVoucherTotalHours(client);
-    const plannedHours = summary.totalWorkMinutes / 60;
+    const plannedHours = summary.totalWeightedWorkMinutes / 60;
     lines.push(
-      `바우처 ${voucher}h 중 총 ${formatHours(summary.totalWorkMinutes)}h (본인 ${formatHours(summary.selfWorkMinutes)}h${summary.otherWorkMinutes > 0 ? ` + 타지원사 ${formatHours(summary.otherWorkMinutes)}h` : ''} / 잔여 ${(voucher - plannedHours).toFixed(1)}h)`,
+      `바우처 ${voucher}h 중 총 ${formatHours(summary.totalWeightedWorkMinutes)}h (본인 ${formatHours(summary.selfWeightedWorkMinutes)}h${summary.otherWeightedWorkMinutes > 0 ? ` + 타지원사 ${formatHours(summary.otherWeightedWorkMinutes)}h` : ''} / 잔여 ${(voucher - plannedHours).toFixed(1)}h)`,
     );
   } else {
     lines.push(
-      `총 계획시간: ${formatHours(summary.totalWorkMinutes)}h (본인 ${formatHours(summary.selfWorkMinutes)}h${summary.otherWorkMinutes > 0 ? ` / 타지원사 ${formatHours(summary.otherWorkMinutes)}h` : ''})`,
+      `총 계획시간: ${formatHours(summary.totalWeightedWorkMinutes)}h (본인 ${formatHours(summary.selfWeightedWorkMinutes)}h${summary.otherWeightedWorkMinutes > 0 ? ` / 타지원사 ${formatHours(summary.otherWeightedWorkMinutes)}h` : ''})`,
     );
   }
 
@@ -152,7 +155,7 @@ export function buildKakaoSummaryText(
     const roleLabel = getEntryWorkerAgencyLabel(entry, settings);
     const details = [entry.tags.join(','), entry.activityDetails].filter(Boolean).join(' · ');
     lines.push(
-      `${Number(month)}/${Number(dayNum)}(${weekday}) ${prefix}[${roleLabel}] ${entry.startTime}~${entry.endTime} (${formatHours(b.workMinutes)}h) - ${ACTIVITY_CATEGORY_LABELS[entry.category]}${details ? `: ${details}` : ''}`,
+      `${Number(month)}/${Number(dayNum)}(${weekday}) ${prefix}[${roleLabel}] ${entry.startTime}~${entry.endTime} (${formatHoursWithHoliday(b.workMinutes, b.weightedWorkMinutes, b.isHoliday)}) - ${ACTIVITY_CATEGORY_LABELS[entry.category]}${details ? `: ${details}` : ''}`,
     );
   }
 

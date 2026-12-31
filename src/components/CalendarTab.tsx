@@ -6,12 +6,14 @@ import {
   WEEKDAY_NAMES_KO,
   buildCalendarWeeks,
   calculateEntryBreakdown,
+  formatCompactTimeRange,
   formatHours,
+  formatHoursWithHoliday,
   getAgencyForEntry,
   validatePlanEntry,
 } from '../utils/calculations.ts';
 import { getEntryWorkerAgencyLabel } from '../utils/export.ts';
-import { addDays, getStatutoryHolidayName, getWeekday } from '../utils/holidays.ts';
+import { addDays, getStatutoryHolidayName, getWeekday, isHolidayDate } from '../utils/holidays.ts';
 import { EntryModal } from './EntryModal.tsx';
 
 interface CalendarTabProps {
@@ -54,7 +56,6 @@ export function CalendarTab({
   const hasCoworkers = settings.coworkers.length > 0;
   const showScopeTabs = hasExtraAgencies || hasCoworkers;
 
-  // 현재 탭이 유효한지 보정 (기관/지원사가 삭제된 경우 ALL로 복귀)
   const resolvedScope =
     calendarScope === 'ALL' ||
     (calendarScope === 'OTHER' && hasCoworkers) ||
@@ -64,7 +65,6 @@ export function CalendarTab({
 
   const activeAgencyObj = settings.agencies.find((a) => a.id === resolvedScope) ?? null;
 
-  // 현재 달력 탭 + 이용자 필터가 적용된 일정
   const scopedEntries = entries.filter((e) => {
     const matchesClient = selectedClientId === 'ALL' || e.clientId === selectedClientId;
     if (!matchesClient) return false;
@@ -73,7 +73,6 @@ export function CalendarTab({
     return e.workerRole !== 'other' && getAgencyForEntry(e.agencyId, settings).id === resolvedScope;
   });
 
-  // 주간 한도 계산용: 특정 기관 탭일 때는 해당 기관 전체(이용자 무관), 통합일 때는 전체
   const weekLimitEntries =
     activeAgencyObj !== null
       ? entries.filter(
@@ -153,7 +152,6 @@ export function CalendarTab({
 
   return (
     <div className="tab-pane">
-      {/* 통합 vs 등록된 기관별 분리 탭 (실제로 타기관이나 타지원사가 등록된 경우만 표시) */}
       {showScopeTabs && (
         <div className="segmented-bar" role="tablist" aria-label="달력 보기 구분">
           <button
@@ -214,16 +212,16 @@ export function CalendarTab({
           </div>
 
           {weeks.map((week) => {
-            const weekSelfHours = week.selfWorkMinutes / 60;
-            const weekOtherHours = week.otherWorkMinutes / 60;
-            const weekTotalCombined = weekSelfHours + weekOtherHours;
+            const weekSelfWeightedMins = week.selfWeightedWorkMinutes;
+            const weekOtherWeightedMins = week.otherWeightedWorkMinutes;
+            const weekCombinedWeightedMins = weekSelfWeightedMins + weekOtherWeightedMins;
 
             const weekDisplayLabel =
               resolvedScope === 'OTHER'
-                ? `${Number.isInteger(weekOtherHours) ? weekOtherHours : weekOtherHours.toFixed(1)}h`
+                ? `${formatHours(weekOtherWeightedMins)}h`
                 : activeAgencyObj
-                  ? `${Number.isInteger(weekSelfHours) ? weekSelfHours : weekSelfHours.toFixed(1)}/${activeAgencyObj.weeklyLimitHours}`
-                  : `${Number.isInteger(weekTotalCombined) ? weekTotalCombined : weekTotalCombined.toFixed(1)}h`;
+                  ? `${formatHours(weekSelfWeightedMins)}h`
+                  : `${formatHours(weekCombinedWeightedMins)}h`;
 
             const weekOverClass =
               resolvedScope === 'OTHER'
@@ -244,16 +242,32 @@ export function CalendarTab({
                   const dayNum = Number(dateStr.slice(8, 10));
                   const wd = getWeekday(dateStr);
                   const holidayName = getStatutoryHolidayName(dateStr, settings);
-                  const dayEntries = scopedEntries.filter((e) => e.date === dateStr);
+                  const isHoliday = isHolidayDate(dateStr, settings);
+                  const dayEntries = scopedEntries
+                    .filter((e) => e.date === dateStr)
+                    .sort((a, b) => a.startTime.localeCompare(b.startTime));
 
-                  const daySelfMins = dayEntries
-                    .filter((e) => e.workerRole !== 'other')
-                    .reduce((s, e) => s + calculateEntryBreakdown(e, settings).workMinutes, 0);
-                  const dayOtherMins = dayEntries
-                    .filter((e) => e.workerRole === 'other')
-                    .reduce((s, e) => s + calculateEntryBreakdown(e, settings).workMinutes, 0);
+                  const selfEntries = dayEntries.filter((e) => e.workerRole !== 'other');
+                  const otherEntries = dayEntries.filter((e) => e.workerRole === 'other');
 
-                  // 일 한도 초과 체크: 특정 기관 탭이면 해당 기관 기준, 통합 탭이면 어느 한 기관이라도 8h 초과 시
+                  const daySelfBreakdowns = selfEntries.map((e) =>
+                    calculateEntryBreakdown(e, settings),
+                  );
+                  const dayOtherBreakdowns = otherEntries.map((e) =>
+                    calculateEntryBreakdown(e, settings),
+                  );
+
+                  const daySelfMins = daySelfBreakdowns.reduce((s, b) => s + b.workMinutes, 0);
+                  const daySelfWeightedMins = daySelfBreakdowns.reduce(
+                    (s, b) => s + b.weightedWorkMinutes,
+                    0,
+                  );
+                  const dayOtherMins = dayOtherBreakdowns.reduce((s, b) => s + b.workMinutes, 0);
+                  const dayOtherWeightedMins = dayOtherBreakdowns.reduce(
+                    (s, b) => s + b.weightedWorkMinutes,
+                    0,
+                  );
+
                   const isOverDaily =
                     resolvedScope === 'OTHER'
                       ? false
@@ -288,6 +302,7 @@ export function CalendarTab({
 
                   const isSelected = dateStr === selectedDate;
                   const uniqueClientIds = Array.from(new Set(dayEntries.map((e) => e.clientId)));
+                  const firstEntry = dayEntries[0];
 
                   return (
                     <button
@@ -309,16 +324,25 @@ export function CalendarTab({
 
                       {holidayName && <span className="cal-holiday-dot">{holidayName}</span>}
 
+                      {firstEntry && (
+                        <span className="cal-time-range">
+                          {formatCompactTimeRange(firstEntry.startTime, firstEntry.endTime)}
+                          {dayEntries.length > 1 ? `+${dayEntries.length - 1}` : ''}
+                        </span>
+                      )}
+
                       {(daySelfMins > 0 || dayOtherMins > 0) && (
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
                           {daySelfMins > 0 && (
-                            <span className={`cal-hours-pill ${isOverDaily ? 'over' : ''}`}>
-                              {formatHours(daySelfMins)}h
+                            <span
+                              className={`cal-hours-pill ${isOverDaily ? 'over' : isHoliday ? 'holiday-weighted' : ''}`}
+                            >
+                              {formatHoursWithHoliday(daySelfMins, daySelfWeightedMins, isHoliday)}
                             </span>
                           )}
                           {dayOtherMins > 0 && (
                             <span className="cal-hours-pill other">
-                              타{formatHours(dayOtherMins)}h
+                              타{formatHoursWithHoliday(dayOtherMins, dayOtherWeightedMins, isHoliday)}
                             </span>
                           )}
                         </div>
@@ -341,7 +365,10 @@ export function CalendarTab({
                   );
                 })}
 
-                <div className={`cal-week-total ${weekOverClass}`}>
+                <div
+                  className={`cal-week-total ${weekOverClass}`}
+                  title={`실근로 ${formatHours(week.selfWorkMinutes + week.otherWorkMinutes)}h / 1.5배 적용 ${formatHours(weekCombinedWeightedMins)}h`}
+                >
                   <span>{weekDisplayLabel}</span>
                 </div>
               </div>
@@ -350,7 +377,7 @@ export function CalendarTab({
         </div>
       </div>
 
-      {/* 하단 컴팩트 1줄 선택 날짜 요약 바 (스크롤 없음) */}
+      {/* 하단 컴팩트 1줄 선택 날짜 요약 바 */}
       <div className="card selected-day-bar">
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13 }}>
@@ -377,10 +404,10 @@ export function CalendarTab({
             {selectedDayEntries.length === 0
               ? '일정 없음 · 날짜를 눌러 바로 입력'
               : selectedDayEntries
-                  .map(
-                    (e) =>
-                      `${clientsById[e.clientId]?.name ?? '-'} ${e.startTime}~${e.endTime}(${getEntryWorkerAgencyLabel(e, settings)})`,
-                  )
+                  .map((e) => {
+                    const b = calculateEntryBreakdown(e, settings);
+                    return `${clientsById[e.clientId]?.name ?? '-'} ${e.startTime}~${e.endTime} ${formatHoursWithHoliday(b.workMinutes, b.weightedWorkMinutes, b.isHoliday)}(${getEntryWorkerAgencyLabel(e, settings)})`;
+                  })
                   .join(' / ')}
           </div>
         </div>

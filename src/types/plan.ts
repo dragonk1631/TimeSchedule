@@ -134,6 +134,7 @@ export interface EntryBreakdown {
   spanMinutes: number;
   breakMinutes: number;
   workMinutes: number;
+  weightedWorkMinutes: number; // 일요일·공휴일 가산(기본 1.5배) 적용 시간(분)
   dayWorkMinutes: number;
   nightWorkMinutes: number;
   isHoliday: boolean;

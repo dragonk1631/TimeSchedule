@@ -8,6 +8,7 @@ import {
   calculateEntryBreakdown,
   formatCurrency,
   formatHours,
+  formatHoursWithHoliday,
   getAgencyForEntry,
   getClientVoucherTotalHours,
   getSuggestedBreakMinutes,
@@ -137,7 +138,8 @@ export function EntryModal({
   );
   const clientMonthSummary = summarizeEntries(clientMonthEntries, settings);
   const clientVoucherTotal = selectedClient ? getClientVoucherTotalHours(selectedClient) : 0;
-  const clientUsedAfterHours = (clientMonthSummary.totalWorkMinutes + breakdown.workMinutes) / 60;
+  const clientUsedAfterHours =
+    (clientMonthSummary.totalWeightedWorkMinutes + breakdown.weightedWorkMinutes) / 60;
   const clientRemainingAfterHours = clientVoucherTotal - clientUsedAfterHours;
 
   const handleClientChange = (nextClientId: string) => {
@@ -281,7 +283,12 @@ export function EntryModal({
             </div>
             {sameDayEntries.map((item) => {
               const itemClient = clientsById[item.clientId];
-              const itemHours = formatHours(calculateEntryBreakdown(item, settings).workMinutes);
+              const itemB = calculateEntryBreakdown(item, settings);
+              const itemHoursLabel = formatHoursWithHoliday(
+                itemB.workMinutes,
+                itemB.weightedWorkMinutes,
+                itemB.isHoliday,
+              );
               const isEditingThis = activeEditEntry?.id === item.id;
               const roleBadge =
                 item.workerRole === 'other'
@@ -309,7 +316,7 @@ export function EntryModal({
                     <span className="badge" style={{ marginRight: 5, fontSize: 10 }}>
                       {roleBadge}
                     </span>
-                    <strong>{itemClient?.name ?? '-'}</strong> {item.startTime}~{item.endTime} ({itemHours}h)
+                    <strong>{itemClient?.name ?? '-'}</strong> {item.startTime}~{item.endTime} ({itemHoursLabel})
                   </span>
                   <div style={{ display: 'flex', gap: 4 }}>
                     <button
@@ -521,9 +528,16 @@ export function EntryModal({
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700 }}>
-              <Clock size={13} /> 실근로 {formatHours(breakdown.workMinutes)}시간
+              <Clock size={13} />{' '}
+              {formatHoursWithHoliday(
+                breakdown.workMinutes,
+                breakdown.weightedWorkMinutes,
+                breakdown.isHoliday,
+              )}
               {breakdown.isHoliday && (
-                <span className="badge badge-warn">{breakdown.holidayName ?? '휴일'}</span>
+                <span className="badge badge-warn">
+                  {breakdown.holidayName ?? '휴일'} {settings.holidayMultiplier}배
+                </span>
               )}
             </span>
             <span style={{ color: 'var(--primary)', fontWeight: 700 }}>

@@ -577,6 +577,25 @@ button {
   color: #334155;
 }
 
+.cal-time-range {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.1;
+  letter-spacing: -0.3px;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cal-hours-pill.holiday-weighted {
+  background: #ffe4e6;
+  color: #be123c;
+  font-size: 9px;
+  padding: 1px 3px;
+}
+
 .cal-client-dots {
   display: flex;
   gap: 2px;

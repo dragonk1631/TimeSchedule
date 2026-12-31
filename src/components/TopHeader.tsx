@@ -56,7 +56,7 @@ export function TopHeader({
     selectedClientId === 'ALL' ? null : clients.find((c) => c.id === selectedClientId) ?? null;
   const voucherHours = selectedClient ? getClientVoucherTotalHours(selectedClient) : null;
   const remainingVoucher =
-    voucherHours !== null ? voucherHours - summary.totalWorkMinutes / 60 : null;
+    voucherHours !== null ? voucherHours - summary.totalWeightedWorkMinutes / 60 : null;
 
   return (
     <header className="top-header">
@@ -107,9 +107,12 @@ export function TopHeader({
       <div className="header-summary-strip">
         {selectedClient ? (
           <span>
-            나 <strong style={{ color: 'var(--primary)' }}>{formatHours(summary.selfWorkMinutes)}h</strong>
-            {summary.otherWorkMinutes > 0 && (
-              <> + 타 <strong>{formatHours(summary.otherWorkMinutes)}h</strong></>
+            나{' '}
+            <strong style={{ color: 'var(--primary)' }}>
+              {formatHours(summary.selfWeightedWorkMinutes)}h
+            </strong>
+            {summary.otherWeightedWorkMinutes > 0 && (
+              <> + 타 <strong>{formatHours(summary.otherWeightedWorkMinutes)}h</strong></>
             )}
             {' / '}
             {voucherHours}h (
@@ -127,11 +130,13 @@ export function TopHeader({
           </span>
         ) : (
           <span>
-            월 근무{' '}
+            월 합계{' '}
             <strong style={{ color: 'var(--primary)' }}>
-              {formatHours(summary.selfWorkMinutes)}h
+              {formatHours(summary.selfWeightedWorkMinutes)}h
             </strong>
-            {summary.otherWorkMinutes > 0 && <> · 타 {formatHours(summary.otherWorkMinutes)}h</>}
+            {summary.otherWeightedWorkMinutes > 0 && (
+              <> · 타 {formatHours(summary.otherWeightedWorkMinutes)}h</>
+            )}
             {' · '}
             <strong>{formatCurrency(summary.estimatedPay)}</strong>
           </span>

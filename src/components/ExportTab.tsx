@@ -9,6 +9,7 @@ import {
   calculateEntryBreakdown,
   formatCurrency,
   formatHours,
+  formatHoursWithHoliday,
   getAgencyForEntry,
   getClientVoucherTotalHours,
   summarizeEntries,
@@ -81,7 +82,7 @@ export function ExportTab({
   const summary = summarizeEntries(monthEntries, settings);
   const [year, month] = yearMonth.split('-');
   const voucherTotal = activeClient ? getClientVoucherTotalHours(activeClient) : null;
-  const allPlannedHours = clientAllSummary.totalWorkMinutes / 60;
+  const allPlannedHours = clientAllSummary.totalWeightedWorkMinutes / 60;
 
   const handlePrint = () => {
     window.print();
@@ -248,7 +249,10 @@ export function ExportTab({
                 </td>
                 <th>계획 합계</th>
                 <td>
-                  <strong>총 {formatHours(summary.totalWorkMinutes)}시간</strong> ({summary.activeDays}일 · {monthEntries.length}건)
+                  <strong>총 {formatHours(summary.totalWeightedWorkMinutes)}시간</strong>
+                  {summary.totalWeightedWorkMinutes !== summary.totalWorkMinutes &&
+                    ` (실근로 ${formatHours(summary.totalWorkMinutes)}h)`}
+                  {' '}({summary.activeDays}일 · {monthEntries.length}건)
                 </td>
               </tr>
               <tr>
@@ -316,7 +320,13 @@ export function ExportTab({
                       </td>
                       <td>{entry.breakMinutes > 0 ? `${entry.breakMinutes}분` : '-'}</td>
                       <td>
-                        <strong>{formatHours(b.workMinutes)}h</strong>
+                        <strong>
+                          {formatHoursWithHoliday(
+                            b.workMinutes,
+                            b.weightedWorkMinutes,
+                            b.isHoliday,
+                          )}
+                        </strong>
                         {b.nightWorkMinutes > 0
                           ? ` (${formatHours(b.dayWorkMinutes)}/${formatHours(b.nightWorkMinutes)})`
                           : ''}
@@ -332,9 +342,10 @@ export function ExportTab({
             <tfoot>
               <tr>
                 <th colSpan={(activeClient ? 4 : 5) + (showScopeFilter ? 1 : 0)}>합 계</th>
-                <th>{formatHours(summary.totalWorkMinutes)}시간</th>
+                <th>{formatHours(summary.totalWeightedWorkMinutes)}시간</th>
                 <th colSpan={3} className="left">
-                  주간 {formatHours(summary.dayWorkMinutes)}h / 심야{' '}
+                  실근로 {formatHours(summary.totalWorkMinutes)}h · 주간{' '}
+                  {formatHours(summary.dayWorkMinutes)}h / 심야{' '}
                   {formatHours(summary.nightWorkMinutes)}h / 휴일{' '}
                   {formatHours(summary.holidayWorkMinutes)}h
                 </th>

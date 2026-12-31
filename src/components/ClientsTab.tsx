@@ -152,8 +152,8 @@ export function ClientsTab({
           clients.map((client) => {
             const clientEntries = monthEntries.filter((e) => e.clientId === client.id);
             const summary = summarizeEntries(clientEntries, settings);
-            const selfHours = summary.selfWorkMinutes / 60;
-            const otherHours = summary.otherWorkMinutes / 60;
+            const selfHours = summary.selfWeightedWorkMinutes / 60;
+            const otherHours = summary.otherWeightedWorkMinutes / 60;
             const totalPlannedHours = selfHours + otherHours;
             const voucherTotal = getClientVoucherTotalHours(client);
             const remaining = voucherTotal - totalPlannedHours;
@@ -161,6 +161,7 @@ export function ClientsTab({
             const otherPct =
               voucherTotal > 0 ? Math.min(100 - selfPct, (otherHours / voucherTotal) * 100) : 0;
             const prefAgency = getAgencyForEntry(client.defaultAgencyId, settings);
+            const hasHolidayBonus = summary.totalWeightedWorkMinutes !== summary.totalWorkMinutes;
 
             return (
               <div key={client.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -195,8 +196,13 @@ export function ClientsTab({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
                     <span>
-                      계획 <strong>{formatHours(summary.totalWorkMinutes)}h</strong> / 바우처{' '}
-                      <strong>{voucherTotal}h</strong>
+                      계획 <strong>{formatHours(summary.totalWeightedWorkMinutes)}h</strong>
+                      {hasHolidayBonus && (
+                        <span style={{ color: 'var(--text-subtle)', fontSize: 11 }}>
+                          {' '}(실근로 {formatHours(summary.totalWorkMinutes)}h)
+                        </span>
+                      )}
+                      {' / '}바우처 <strong>{voucherTotal}h</strong>
                     </span>
                     <span
                       style={{
@@ -225,13 +231,13 @@ export function ClientsTab({
                     />
                   </div>
 
-                  {(hasCoworkers || summary.otherWorkMinutes > 0) && (
+                  {(hasCoworkers || summary.otherWeightedWorkMinutes > 0) && (
                     <div style={{ fontSize: 11, color: 'var(--text-subtle)', display: 'flex', gap: 10 }}>
                       <span style={{ color: 'var(--primary)', fontWeight: 600 }}>
-                        ● 본인 {formatHours(summary.selfWorkMinutes)}h
+                        ● 본인 {formatHours(summary.selfWeightedWorkMinutes)}h
                       </span>
                       <span style={{ color: '#475569', fontWeight: 600 }}>
-                        ● 타지원사 {formatHours(summary.otherWorkMinutes)}h
+                        ● 타지원사 {formatHours(summary.otherWeightedWorkMinutes)}h
                       </span>
                     </div>
                   )}

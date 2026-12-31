@@ -43,6 +43,31 @@ export function formatHoursLabel(minutes: number): string {
   return `${formatHours(minutes)}시간`;
 }
 
+export function formatShortTime(timeStr: string): string {
+  const [hStr, mStr] = timeStr.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return timeStr;
+  if (m === 0) return String(h).padStart(2, '0');
+  return `${h}:${String(m).padStart(2, '0')}`;
+}
+
+export function formatCompactTimeRange(startTime: string, endTime: string): string {
+  return `${formatShortTime(startTime)}~${formatShortTime(endTime)}`;
+}
+
+export function formatHoursWithHoliday(
+  workMinutes: number,
+  weightedWorkMinutes: number,
+  isHoliday: boolean,
+): string {
+  const base = `${formatHours(workMinutes)}h`;
+  if (isHoliday && weightedWorkMinutes !== workMinutes) {
+    return `${base}(${formatHours(weightedWorkMinutes)})`;
+  }
+  return base;
+}
+
 export function formatCurrency(won: number): string {
   return `${Math.round(won).toLocaleString('ko-KR')}원`;
 }
@@ -116,6 +141,9 @@ export function calculateEntryBreakdown(
   const holidayName = getStatutoryHolidayName(entry.date, settings);
   const isHoliday = isHolidayDate(entry.date, settings);
   const holidayWorkMinutes = isHoliday ? workMinutes : 0;
+  const weightedWorkMinutes = isHoliday
+    ? Math.round(workMinutes * settings.holidayMultiplier)
+    : workMinutes;
 
   const regularDayMinutes = isHoliday ? 0 : dayWorkMinutes;
   const regularNightMinutes = isHoliday ? 0 : nightWorkMinutes;
@@ -138,6 +166,7 @@ export function calculateEntryBreakdown(
     spanMinutes,
     breakMinutes: safeBreak,
     workMinutes,
+    weightedWorkMinutes,
     dayWorkMinutes,
     nightWorkMinutes,
     isHoliday,
@@ -272,8 +301,11 @@ export function validatePlanEntry(
 
 export interface MonthSummary {
   totalWorkMinutes: number;
+  totalWeightedWorkMinutes: number;
   selfWorkMinutes: number;
+  selfWeightedWorkMinutes: number;
   otherWorkMinutes: number;
+  otherWeightedWorkMinutes: number;
   dayWorkMinutes: number;
   nightWorkMinutes: number;
   holidayWorkMinutes: number;
@@ -285,8 +317,11 @@ export interface MonthSummary {
 export function summarizeEntries(entries: PlanEntry[], settings: AppSettings): MonthSummary {
   const daySet = new Set<string>();
   let totalWorkMinutes = 0;
+  let totalWeightedWorkMinutes = 0;
   let selfWorkMinutes = 0;
+  let selfWeightedWorkMinutes = 0;
   let otherWorkMinutes = 0;
+  let otherWeightedWorkMinutes = 0;
   let dayWorkMinutes = 0;
   let nightWorkMinutes = 0;
   let holidayWorkMinutes = 0;
@@ -295,10 +330,13 @@ export function summarizeEntries(entries: PlanEntry[], settings: AppSettings): M
   for (const entry of entries) {
     const b = calculateEntryBreakdown(entry, settings);
     totalWorkMinutes += b.workMinutes;
+    totalWeightedWorkMinutes += b.weightedWorkMinutes;
     if (entry.workerRole === 'other') {
       otherWorkMinutes += b.workMinutes;
+      otherWeightedWorkMinutes += b.weightedWorkMinutes;
     } else {
       selfWorkMinutes += b.workMinutes;
+      selfWeightedWorkMinutes += b.weightedWorkMinutes;
     }
     dayWorkMinutes += b.dayWorkMinutes;
     nightWorkMinutes += b.nightWorkMinutes;
@@ -311,8 +349,11 @@ export function summarizeEntries(entries: PlanEntry[], settings: AppSettings): M
 
   return {
     totalWorkMinutes,
+    totalWeightedWorkMinutes,
     selfWorkMinutes,
+    selfWeightedWorkMinutes,
     otherWorkMinutes,
+    otherWeightedWorkMinutes,
     dayWorkMinutes,
     nightWorkMinutes,
     holidayWorkMinutes,
@@ -341,7 +382,9 @@ export interface CalendarWeekRow {
   weekStart: string;
   weekEnd: string;
   selfWorkMinutes: number;
+  selfWeightedWorkMinutes: number;
   otherWorkMinutes: number;
+  otherWeightedWorkMinutes: number;
   agencyUsages: AgencyWeekUsage[];
   hasAnyAgencyOver: boolean;
   hasAnyAgencyNearFull: boolean;
@@ -379,17 +422,21 @@ export function buildCalendarWeeks(
     const weekEntries = allEntries.filter((e) => e.date >= weekStart && e.date <= weekEnd);
 
     let selfWorkMinutes = 0;
+    let selfWeightedWorkMinutes = 0;
     let otherWorkMinutes = 0;
+    let otherWeightedWorkMinutes = 0;
     const byAgency: Record<string, number> = {};
 
     for (const e of weekEntries) {
-      const mins = calculateEntryBreakdown(e, settings).workMinutes;
+      const b = calculateEntryBreakdown(e, settings);
       if (e.workerRole === 'other') {
-        otherWorkMinutes += mins;
+        otherWorkMinutes += b.workMinutes;
+        otherWeightedWorkMinutes += b.weightedWorkMinutes;
       } else {
-        selfWorkMinutes += mins;
+        selfWorkMinutes += b.workMinutes;
+        selfWeightedWorkMinutes += b.weightedWorkMinutes;
         const ag = getAgencyForEntry(e.agencyId, settings);
-        byAgency[ag.id] = (byAgency[ag.id] ?? 0) + mins;
+        byAgency[ag.id] = (byAgency[ag.id] ?? 0) + b.workMinutes;
       }
     }
 
@@ -413,7 +460,9 @@ export function buildCalendarWeeks(
       weekStart,
       weekEnd,
       selfWorkMinutes,
+      selfWeightedWorkMinutes,
       otherWorkMinutes,
+      otherWeightedWorkMinutes,
       agencyUsages,
       hasAnyAgencyOver,
       hasAnyAgencyNearFull,
