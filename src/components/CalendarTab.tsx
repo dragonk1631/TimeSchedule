@@ -9,6 +9,7 @@ import {
   formatHours,
   formatHoursWithHoliday,
   getAgencyForEntry,
+  parseTimeToMinutes,
   validatePlanEntry,
 } from '../utils/calculations.ts';
 import { getEntryWorkerAgencyLabel } from '../utils/export.ts';
@@ -284,7 +285,6 @@ export function CalendarTab({
 
                   const isSelected = dateStr === selectedDate;
                   const uniqueClientIds = Array.from(new Set(dayEntries.map((e) => e.clientId)));
-                  const firstEntry = dayEntries[0];
                   const bgClass = isHoliday || wd === 0 ? 'sun-bg' : wd === 6 ? 'sat-bg' : '';
 
                   // 타지원사 탭이거나, 통합 탭에서 타지원사 일정만 있는 날도 동일한 상단 중앙 총시간 + 중앙 대형 시각으로 표시
@@ -294,17 +294,38 @@ export function CalendarTab({
                   const primaryWeightedMins = showOtherAsPrimary
                     ? dayOtherWeightedMins
                     : daySelfWeightedMins;
+
+                  // 두 기관 이상 등 복수 일정이 있는 날: 가장 먼저 시작한 시작시각 ~ 가장 늦게 끝나는 종료시각 표시
+                  const displayEntries = showOtherAsPrimary ? otherEntries : selfEntries;
+                  const earliestStart =
+                    displayEntries.length > 0
+                      ? displayEntries.reduce(
+                          (min, e) =>
+                            parseTimeToMinutes(e.startTime) < parseTimeToMinutes(min.startTime)
+                              ? e
+                              : min,
+                          displayEntries[0],
+                        ).startTime
+                      : '';
+                  const latestEnd =
+                    displayEntries.length > 0
+                      ? displayEntries.reduce((max, e) => {
+                          const curStart = parseTimeToMinutes(e.startTime);
+                          let curEnd = parseTimeToMinutes(e.endTime);
+                          if (curEnd <= curStart) curEnd += 1440;
+                          const maxStart = parseTimeToMinutes(max.startTime);
+                          let maxEnd = parseTimeToMinutes(max.endTime);
+                          if (maxEnd <= maxStart) maxEnd += 1440;
+                          return curEnd > maxEnd ? e : max;
+                        }, displayEntries[0]).endTime
+                      : '';
+
                   const hasEntryClass =
                     daySelfMins > 0
                       ? 'has-self'
                       : dayOtherMins > 0
                         ? 'has-other'
                         : '';
-                  const cellAccentColor =
-                    activeAgencyObj?.color ??
-                    (firstEntry && firstEntry.workerRole !== 'other'
-                      ? getAgencyForEntry(firstEntry.agencyId, settings).color
-                      : '#0f766e');
                   const hasHolidayBonus = isHoliday && primaryWeightedMins !== primaryMins;
 
                   return (
@@ -312,11 +333,6 @@ export function CalendarTab({
                       key={dateStr}
                       type="button"
                       className={`cal-day ${bgClass} ${hasEntryClass} ${isSelected ? 'selected' : ''} ${isOverDaily ? 'over-limit' : ''}`}
-                      style={
-                        daySelfMins > 0 && !isHoliday && wd !== 0
-                          ? ({ '--cell-accent': cellAccentColor } as CSSProperties)
-                          : undefined
-                      }
                       onClick={() => {
                         onSelectDate(dateStr);
                         setCopyFeedback(null);
@@ -359,18 +375,18 @@ export function CalendarTab({
                         </div>
                       )}
 
-                      {/* 중앙: 시작·종료 시각을 네모칸에 꽉 채워 큼직하게 표시 */}
-                      {firstEntry ? (
+                      {/* 중앙: 시작·종료 시각을 네모칸에 꽉 채워 큼직하게 표시 (복수 기관은 최초 시작~최종 종료) */}
+                      {displayEntries.length > 0 ? (
                         <div className="cal-times-block">
-                          <span className="cal-time-start">{firstEntry.startTime}</span>
-                          <span className="cal-time-end">{firstEntry.endTime}</span>
+                          <span className="cal-time-start">{earliestStart}</span>
+                          <span className="cal-time-end">{latestEnd}</span>
                         </div>
                       ) : (
                         <div className="cal-times-block" />
                       )}
 
-                      {dayEntries.length > 1 && (
-                        <span className="cal-more-badge">+{dayEntries.length - 1}</span>
+                      {displayEntries.length > 1 && (
+                        <span className="cal-more-badge">+{displayEntries.length - 1}</span>
                       )}
 
                       {/* 하단 좌측: 통합 탭에서 본인+타지원사 모두 있는 날의 보조 타지원사 배지 */}

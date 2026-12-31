@@ -580,32 +580,32 @@ button {
 }
 
 .cal-day.selected {
-  border: 2.5px solid #0f172a !important;
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.25);
+  border: 2px solid #334155 !important;
+  box-shadow: 0 0 0 1px rgba(51, 65, 85, 0.2);
 }
 
 .cal-day.has-self {
-  background: #e6f7f5;
-  border: 2px solid var(--cell-accent, #0f766e);
+  background: #f4fbfa;
+  border: 1.5px solid #5eead4;
 }
 
 .cal-day.has-self.sun-bg {
-  background: #fff1f2;
-  border: 2px solid #e11d48;
+  background: #fff7f8;
+  border: 1.5px solid #fda4af;
 }
 
 .cal-day.has-other {
-  background: #edf2f7;
-  border: 2px solid #64748b;
+  background: #f6f8fb;
+  border: 1.5px solid #cbd5e1;
 }
 
 .cal-day.has-other.sun-bg {
-  background: #f8eff2;
-  border: 2px solid #94a3b8;
+  background: #fcf6f8;
+  border: 1.5px solid #d6cfd2;
 }
 
 .cal-day.over-limit {
-  border: 2.5px solid var(--danger) !important;
+  border: 2px solid var(--danger) !important;
   background: var(--danger-bg) !important;
 }
 
