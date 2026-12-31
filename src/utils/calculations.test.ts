@@ -7,6 +7,7 @@ import {
   calculateRequiredBreakMinutes,
   formatCompactTimeRange,
   formatHoursWithHoliday,
+  generateOptimalMonthlyPlan,
   generateRoutinePreview,
   getWeekRange,
   splitTimeAcrossAgencies,
@@ -394,4 +395,43 @@ test('하루 10시간 교차 분할(A1-B1-A2-B2) 무공백·무중복 배치 검
       ['agency-2', '15:00', '19:00', 240],
     ],
   );
+});
+
+test('바우처 기반 최적 시간표 자동 생성 (타 지원사 제외 · 2개 기관 비율 배분)', () => {
+  const client = {
+    id: 'c1',
+    name: '박민수',
+    gradeOrMemo: '',
+    voucherBasicHours: 100,
+    voucherExtraHours: 0,
+    carryOverHours: 0,
+    color: '#0f766e',
+    defaultNote: '',
+    active: true,
+  };
+  // 타 지원사가 이미 20시간 사용 → 남는 시간 80시간을 A기관 50h / B기관 30h로 배분
+  const result = generateOptimalMonthlyPlan(
+    client,
+    '2026-12',
+    [],
+    baseSettings,
+    [
+      { agencyId: 'agency-1', targetWeightedMinutes: 50 * 60 },
+      { agencyId: 'agency-2', targetWeightedMinutes: 30 * 60 },
+    ],
+    {
+      startTime: '09:00',
+      dailyTotalHours: 10,
+      weekdays: [1, 2, 3, 4, 5],
+      skipHolidays: true,
+      crossBreakMinutes: 60,
+    },
+  );
+
+  assert.equal(result.proposedEntries.length > 0, true);
+  assert.equal(result.usedDays > 0, true);
+  // 배정된 총 시간이 목표(80h)에 근접하고 초과하지 않음
+  assert.equal(result.totalWeightedMinutes <= 80 * 60 + 30, true);
+  assert.equal(result.allocatedByAgency['agency-1'].weightedMinutes > 0, true);
+  assert.equal(result.allocatedByAgency['agency-2'].weightedMinutes > 0, true);
 });

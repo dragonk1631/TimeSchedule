@@ -934,3 +934,264 @@ export function splitTimeInterleavedAcrossAgencies(params: {
   };
 }
 
+export interface OptimalAgencyTarget {
+  agencyId: string;
+  targetWeightedMinutes: number; // 이 기관에 추가로 채우고 싶은 목표 환산시간(분)
+}
+
+export interface OptimalPlanOptions {
+  startTime: string; // 하루 시작 시각 (예: '09:00')
+  dailyTotalHours: number; // 하루 목표 총 체류시간 (예: 8 또는 10)
+  weekdays: number[]; // 배정 가능 요일 (0=일 .. 6=토)
+  skipHolidays: boolean; // 법정공휴일 제외 여부
+  crossBreakMinutes: number; // 교차 분할 시 휴식시간 (30 또는 60)
+}
+
+export interface OptimalPlanResult {
+  proposedEntries: PlanEntry[];
+  allocatedByAgency: Record<string, { workMinutes: number; weightedMinutes: number }>;
+  remainingByAgency: Record<string, number>;
+  totalWorkMinutes: number;
+  totalWeightedMinutes: number;
+  usedDays: number;
+  skippedReasons: string[];
+}
+
+/**
+ * 이용자의 월 바우처 잔여 시간(타 지원사 시간 제외)을 기관별 목표 비율에 맞춰
+ * 사양서(기관별 일 8h·주 40h, 필수 휴게 4h↑30분/8h↑60분, 교차 분할 A1-B1-A2-B2, 휴일 1.5배 4h 상한)에 따라
+ * 자동으로 최적 시간표를 생성합니다.
+ */
+export function generateOptimalMonthlyPlan(
+  client: Client,
+  yearMonth: string,
+  existingEntries: PlanEntry[],
+  settings: AppSettings,
+  agencyTargets: OptimalAgencyTarget[],
+  options: OptimalPlanOptions,
+): OptimalPlanResult {
+  const monthDates = getMonthDates(yearMonth);
+  const simulatedEntries = [...existingEntries];
+  const proposedEntries: PlanEntry[] = [];
+  const usedDaySet = new Set<string>();
+  const skippedReasons: string[] = [];
+
+  const remaining: Record<string, number> = {};
+  const allocatedByAgency: Record<string, { workMinutes: number; weightedMinutes: number }> = {};
+
+  for (const t of agencyTargets) {
+    remaining[t.agencyId] = Math.max(0, Math.round(t.targetWeightedMinutes));
+    allocatedByAgency[t.agencyId] = { workMinutes: 0, weightedMinutes: 0 };
+  }
+
+  const startMin = parseTimeToMinutes(options.startTime);
+  const dailySpanTarget = Math.max(120, Math.round(options.dailyTotalHours * 60));
+
+  for (const date of monthDates) {
+    const activeTargets = agencyTargets.filter((t) => remaining[t.agencyId] >= 30);
+    if (activeTargets.length === 0) break;
+
+    const weekday = getWeekday(date);
+    if (!options.weekdays.includes(weekday)) continue;
+
+    const holidayName = getStatutoryHolidayName(date, settings);
+    if (options.skipHolidays && holidayName !== null) {
+      skippedReasons.push(`${date.slice(5)} 공휴일(${holidayName}) 제외`);
+      continue;
+    }
+
+    // 이 날 이미 일정이 있으면 건너뜀 (기존 계획 보존)
+    if (simulatedEntries.some((e) => e.date === date && e.workerRole !== 'other')) {
+      continue;
+    }
+
+    const isHoliday = isHolidayDate(date, settings);
+    const estimateWeighted = (workMins: number): number => {
+      if (!isHoliday) return workMins;
+      const cap = Math.round((settings.holidayBonusCapHours ?? DEFAULT_HOLIDAY_BONUS_CAP_HOURS) * 60);
+      const bonus = Math.min(workMins, cap);
+      return workMins + Math.round(bonus * Math.max(0, settings.holidayMultiplier - 1));
+    };
+
+    // 2개 이상 기관이 남아있으면 교차 분할(A1-B1-A2-B2) 시도
+    if (activeTargets.length >= 2) {
+      const aTarget = activeTargets[0];
+      const bTarget = activeTargets[1];
+      const agencyA = getAgencyForEntry(aTarget.agencyId, settings);
+      const agencyB = getAgencyForEntry(bTarget.agencyId, settings);
+
+      // 각 기관의 오늘 남은 주간·일 한도 확인
+      const probeA = validatePlanEntry(
+        {
+          clientId: client.id,
+          date,
+          startTime: options.startTime,
+          endTime: minutesToTimeString(Math.min(1440, startMin + 60)),
+          breakMinutes: 0,
+          workerRole: 'self',
+          agencyId: agencyA.id,
+        },
+        simulatedEntries,
+        settings,
+      );
+      const probeB = validatePlanEntry(
+        {
+          clientId: client.id,
+          date,
+          startTime: options.startTime,
+          endTime: minutesToTimeString(Math.min(1440, startMin + 60)),
+          breakMinutes: 0,
+          workerRole: 'self',
+          agencyId: agencyB.id,
+        },
+        simulatedEntries,
+        settings,
+      );
+
+      const maxWorkA = Math.min(
+        probeA.dailyRemainingBefore,
+        probeA.weeklyRemainingBefore,
+        Math.round(isHoliday ? remaining[aTarget.agencyId] / 1.1 : remaining[aTarget.agencyId]),
+      );
+      const maxWorkB = Math.min(
+        probeB.dailyRemainingBefore,
+        probeB.weeklyRemainingBefore,
+        Math.round(isHoliday ? remaining[bTarget.agencyId] / 1.1 : remaining[bTarget.agencyId]),
+      );
+
+      const totalDayWork = Math.min(dailySpanTarget, maxWorkA + maxWorkB);
+      if (maxWorkA >= 60 && maxWorkB >= 60 && totalDayWork >= 180) {
+        // 남은 목표 비율로 A/B 배분
+        const ratioA =
+          remaining[aTarget.agencyId] /
+          (remaining[aTarget.agencyId] + remaining[bTarget.agencyId]);
+        let workA = Math.round((totalDayWork * ratioA) / 30) * 30;
+        workA = Math.min(Math.max(60, workA), maxWorkA, totalDayWork - 60);
+        const workB = Math.min(maxWorkB, totalDayWork - workA);
+        const actualTotal = workA + workB;
+        const endMin = startMin + actualTotal;
+
+        if (endMin <= 1440) {
+          const splitRes = splitTimeInterleavedAcrossAgencies({
+            startTime: minutesToTimeString(startMin),
+            endTime: minutesToTimeString(endMin),
+            firstAgencyId: agencyA.id,
+            secondAgencyId: agencyB.id,
+            firstWorkMinutes: workA,
+            crossBreakMinutes: options.crossBreakMinutes,
+          });
+
+          if (splitRes.valid) {
+            const dayEntries: PlanEntry[] = splitRes.segments.map((seg, idx) => ({
+              id: `auto-opt-${date}-${idx}-${seg.agencyId}`,
+              clientId: client.id,
+              date,
+              startTime: seg.startTime,
+              endTime: seg.endTime,
+              breakMinutes: seg.breakMinutes,
+              category: 'physical',
+              activityDetails: '최적 자동배정',
+              tags: [],
+              note: `자동교차(${getAgencyForEntry(seg.agencyId, settings).shortName})`,
+              workerRole: 'self',
+              agencyId: seg.agencyId,
+              fromRoutineId: 'optimal-auto',
+            }));
+
+            const bdMap = buildEntryBreakdownMap(dayEntries, settings);
+            for (const ent of dayEntries) {
+              const bd = bdMap[ent.id];
+              simulatedEntries.push(ent);
+              proposedEntries.push(ent);
+              allocatedByAgency[ent.agencyId].workMinutes += bd.workMinutes;
+              allocatedByAgency[ent.agencyId].weightedMinutes += bd.weightedWorkMinutes;
+              remaining[ent.agencyId] = Math.max(0, remaining[ent.agencyId] - bd.weightedWorkMinutes);
+            }
+            usedDaySet.add(date);
+            continue;
+          }
+        }
+      }
+    }
+
+    // 단일 기관 배정 (또는 한쪽 기관만 목표가 남은 날)
+    for (const target of activeTargets) {
+      const ag = getAgencyForEntry(target.agencyId, settings);
+      const probe = validatePlanEntry(
+        {
+          clientId: client.id,
+          date,
+          startTime: options.startTime,
+          endTime: minutesToTimeString(Math.min(1440, startMin + 60)),
+          breakMinutes: 0,
+          workerRole: 'self',
+          agencyId: ag.id,
+        },
+        simulatedEntries,
+        settings,
+      );
+
+      const maxByLimit = Math.min(probe.dailyRemainingBefore, probe.weeklyRemainingBefore);
+      if (maxByLimit < 60) continue;
+
+      let workMins = Math.min(maxByLimit, dailySpanTarget);
+      // 목표 환산시간을 초과하지 않도록 30분 단위 하향 조정
+      while (workMins > 60 && estimateWeighted(workMins) > remaining[target.agencyId] + 15) {
+        workMins -= 30;
+      }
+      workMins = Math.floor(workMins / 30) * 30;
+      if (workMins < 60) continue;
+
+      const reqBreak = calculateRequiredBreakMinutes(workMins);
+      const endMin = startMin + workMins + reqBreak;
+      if (endMin > 1440) continue;
+
+      const entry: PlanEntry = {
+        id: `auto-opt-${date}-${ag.id}`,
+        clientId: client.id,
+        date,
+        startTime: minutesToTimeString(startMin),
+        endTime: minutesToTimeString(endMin),
+        breakMinutes: reqBreak,
+        category: 'physical',
+        activityDetails: '최적 자동배정',
+        tags: [],
+        note: `자동배정(${ag.shortName})`,
+        workerRole: 'self',
+        agencyId: ag.id,
+        fromRoutineId: 'optimal-auto',
+      };
+
+      const check = validatePlanEntry(entry, simulatedEntries, settings);
+      if (check.selfOverlaps.length > 0) continue;
+
+      const bd = calculateEntryBreakdown(entry, settings);
+      simulatedEntries.push(entry);
+      proposedEntries.push(entry);
+      allocatedByAgency[ag.id].workMinutes += bd.workMinutes;
+      allocatedByAgency[ag.id].weightedMinutes += bd.weightedWorkMinutes;
+      remaining[ag.id] = Math.max(0, remaining[ag.id] - bd.weightedWorkMinutes);
+      usedDaySet.add(date);
+      break;
+    }
+  }
+
+  let totalWorkMinutes = 0;
+  let totalWeightedMinutes = 0;
+  for (const agId of Object.keys(allocatedByAgency)) {
+    totalWorkMinutes += allocatedByAgency[agId].workMinutes;
+    totalWeightedMinutes += allocatedByAgency[agId].weightedMinutes;
+  }
+
+  return {
+    proposedEntries,
+    allocatedByAgency,
+    remainingByAgency: remaining,
+    totalWorkMinutes,
+    totalWeightedMinutes,
+    usedDays: usedDaySet.size,
+    skippedReasons,
+  };
+}
+
+

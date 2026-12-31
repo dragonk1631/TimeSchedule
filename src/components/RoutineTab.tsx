@@ -4,6 +4,7 @@ import {
   Edit3,
   Plus,
   Repeat,
+  Sparkles,
   Trash2,
   Users,
   Wand2,
@@ -26,8 +27,12 @@ import { createId } from '../storage/usePlanStore.ts';
 import {
   WEEKDAY_NAMES_KO,
   formatHours,
+  generateOptimalMonthlyPlan,
   generateRoutinePreview,
   getAgencyForEntry,
+  getClientVoucherTotalHours,
+  summarizeEntries,
+  type OptimalPlanResult,
   type RoutineGenerationPreview,
   type RoutineLimitMode,
 } from '../utils/calculations.ts';
@@ -47,6 +52,8 @@ interface RoutineTabProps {
   onGoToClients: () => void;
 }
 
+type RoutineSubTab = 'optimal' | 'weekly';
+
 export function RoutineTab({
   yearMonth,
   selectedClientId,
@@ -60,10 +67,25 @@ export function RoutineTab({
   onClearRoutineEntriesInMonth,
   onGoToClients,
 }: RoutineTabProps) {
+  const [subTab, setSubTab] = useState<RoutineSubTab>('optimal');
   const [editing, setEditing] = useState<WeeklyRoutine | null>(null);
   const [limitMode, setLimitMode] = useState<RoutineLimitMode>('skip');
   const [preview, setPreview] = useState<RoutineGenerationPreview | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  // 바우처 기반 최적 시간표 자동 배정 상태
+  const [optClientId, setOptClientId] = useState<string>(
+    selectedClientId !== 'ALL'
+      ? selectedClientId
+      : (clients.find((c) => c.active) ?? clients[0])?.id ?? '',
+  );
+  const [optStartTime, setOptStartTime] = useState('09:00');
+  const [optDailyHours, setOptDailyHours] = useState<number>(settings.agencies.length > 1 ? 10 : 8);
+  const [optWeekdays, setOptWeekdays] = useState<number[]>([1, 2, 3, 4, 5]);
+  const [optSkipHolidays, setOptSkipHolidays] = useState(true);
+  const [optCrossBreak, setOptCrossBreak] = useState<number>(60);
+  const [optSharePct, setOptSharePct] = useState<number>(50); // 첫 번째 기관 배분 비율 (0~100%)
+  const [optPreview, setOptPreview] = useState<OptimalPlanResult | null>(null);
 
   const hasExtraAgencies = settings.agencies.length > 1;
   const hasCoworkers = settings.coworkers.length > 0;
@@ -73,6 +95,29 @@ export function RoutineTab({
 
   const clientsById: Record<string, Client> = {};
   for (const c of clients) clientsById[c.id] = c;
+
+  const activeOptClient =
+    clientsById[optClientId] ?? clients.find((c) => c.active) ?? clients[0] ?? null;
+
+  const clientMonthEntries = activeOptClient
+    ? entries.filter((e) => e.date.startsWith(yearMonth) && e.clientId === activeOptClient.id)
+    : [];
+  const clientSummary = summarizeEntries(clientMonthEntries, settings);
+  const voucherTotalMinutes = activeOptClient
+    ? Math.round(getClientVoucherTotalHours(activeOptClient) * 60)
+    : 0;
+  const remainingTargetMinutes = Math.max(
+    0,
+    voucherTotalMinutes - clientSummary.otherWeightedWorkMinutes - clientSummary.selfWeightedWorkMinutes,
+  );
+
+  const agencyA = settings.agencies[0];
+  const agencyB = settings.agencies[1] ?? null;
+
+  const targetAMinutes = agencyB
+    ? Math.round((remainingTargetMinutes * optSharePct) / 100 / 30) * 30
+    : remainingTargetMinutes;
+  const targetBMinutes = agencyB ? Math.max(0, remainingTargetMinutes - targetAMinutes) : 0;
 
   const visibleRoutines =
     selectedClientId === 'ALL'
@@ -104,6 +149,42 @@ export function RoutineTab({
       coworkerName: settings.coworkers[0]?.name,
       active: true,
     });
+  };
+
+  const handleRunOptimalPreview = () => {
+    if (!activeOptClient || remainingTargetMinutes < 60 || optWeekdays.length === 0) return;
+    const targets = agencyB
+      ? [
+          { agencyId: agencyA.id, targetWeightedMinutes: targetAMinutes },
+          { agencyId: agencyB.id, targetWeightedMinutes: targetBMinutes },
+        ].filter((t) => t.targetWeightedMinutes > 0)
+      : [{ agencyId: agencyA.id, targetWeightedMinutes: remainingTargetMinutes }];
+
+    const result = generateOptimalMonthlyPlan(
+      activeOptClient,
+      yearMonth,
+      entries,
+      settings,
+      targets,
+      {
+        startTime: optStartTime,
+        dailyTotalHours: optDailyHours,
+        weekdays: optWeekdays,
+        skipHolidays: optSkipHolidays,
+        crossBreakMinutes: optCrossBreak,
+      },
+    );
+    setOptPreview(result);
+    setFeedback(null);
+  };
+
+  const handleApplyOptimal = () => {
+    if (!optPreview || optPreview.proposedEntries.length === 0) return;
+    onApplyEntries(optPreview.proposedEntries);
+    setFeedback(
+      `${activeOptClient?.name ?? ''}님 ${yearMonth} 최적 시간표 ${optPreview.usedDays}일치 (${formatHours(optPreview.totalWeightedMinutes)}h)를 달력에 반영했습니다.`,
+    );
+    setOptPreview(null);
   };
 
   const handleRunPreview = () => {
@@ -145,7 +226,7 @@ export function RoutineTab({
       <div className="tab-pane" style={{ justifyContent: 'center' }}>
         <div className="card" style={{ textAlign: 'center', padding: '28px 16px' }}>
           <p style={{ margin: '0 0 12px', color: 'var(--text-muted)' }}>
-            반복 루틴을 만들려면 먼저 이용자를 등록해야 합니다.
+            루틴 자동 배정을 사용하려면 먼저 이용자를 등록해야 합니다.
           </p>
           <button type="button" className="btn btn-primary" onClick={onGoToClients}>
             이용자 등록하기
@@ -157,145 +238,431 @@ export function RoutineTab({
 
   return (
     <div className="tab-pane">
-      {/* 상단 고정 자동 배정 바 */}
-      <div className="card" style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 7 }}>
-        <div className="card-header" style={{ marginBottom: 0 }}>
-          <h2 className="card-title">
-            <Wand2 size={16} /> {yearMonth.replace('-', '년 ')}월 자동 채우기
-          </h2>
-          <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
-            <Plus size={14} /> 루틴 추가
-          </button>
-        </div>
-
-        <select
-          className="select"
-          value={limitMode}
-          onChange={(e) => {
-            setLimitMode(e.target.value as RoutineLimitMode);
-            setPreview(null);
-          }}
+      {/* 서브탭 전환 */}
+      <div className="segmented-bar">
+        <button
+          type="button"
+          className={`seg-tab ${subTab === 'optimal' ? 'active' : ''}`}
+          style={subTab === 'optimal' ? { background: '#6d28d9', borderColor: '#6d28d9' } : undefined}
+          onClick={() => setSubTab('optimal')}
         >
-          <option value="skip">한도 준수 — 일 8h·주 40h 넘으면 건너뛰기</option>
-          <option value="clamp">남은 시간 맞춤 — 남은 한도에 맞춰 종료시각 단축</option>
-          <option value="allow">한도 무시하고 모두 채우기</option>
-        </select>
-
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            style={{ flex: 1 }}
-            onClick={handleRunPreview}
-            disabled={visibleRoutines.filter((r) => r.active).length === 0}
-          >
-            <Wand2 size={14} /> 자동 배정 미리보기
-          </button>
-          <button
-            type="button"
-            className="btn btn-danger btn-sm"
-            onClick={() => {
-              if (
-                window.confirm(
-                  `${yearMonth}의 루틴으로 자동 생성된 일정만 모두 삭제할까요?`,
-                )
-              ) {
-                onClearRoutineEntriesInMonth(
-                  yearMonth,
-                  selectedClientId === 'ALL' ? undefined : selectedClientId,
-                );
-                setPreview(null);
-                setFeedback('이번 달 루틴 자동 일정을 비웠습니다.');
-              }
-            }}
-          >
-            루틴 비우기
-          </button>
-        </div>
-
-        {feedback && (
-          <div className="alert alert-info" style={{ padding: '6px 8px' }}>
-            <CheckCircle2 size={14} />
-            <span>{feedback}</span>
-          </div>
-        )}
+          <Sparkles size={13} /> 바우처 최적 자동배정
+        </button>
+        <button
+          type="button"
+          className={`seg-tab ${subTab === 'weekly' ? 'active' : ''}`}
+          onClick={() => setSubTab('weekly')}
+        >
+          <Repeat size={13} /> 요일별 루틴 ({visibleRoutines.length})
+        </button>
       </div>
 
-      {/* 요일별 루틴 목록 (내부 리스트 영역) */}
-      <div className="scroll-list">
-        {visibleRoutines.length === 0 ? (
-          <div
-            className="card"
-            style={{ textAlign: 'center', padding: '24px 12px', color: 'var(--text-subtle)', fontSize: 13 }}
-          >
-            <Repeat size={20} style={{ marginBottom: 6, opacity: 0.6 }} />
-            <div>등록된 요일별 반복 루틴이 없습니다.</div>
-          </div>
-        ) : (
-          visibleRoutines.map((r) => {
-            const client = clientsById[r.clientId];
-            const isOther = r.workerRole === 'other';
-            const agency = getAgencyForEntry(r.agencyId, settings);
-            const dayLabels = orderedWeekdays
-              .filter((d) => r.weekdays.includes(d))
-              .map((d) => WEEKDAY_NAMES_KO[d])
-              .join('·');
+      {feedback && (
+        <div className="alert alert-info" style={{ flexShrink: 0, padding: '6px 9px' }}>
+          <CheckCircle2 size={14} />
+          <span>{feedback}</span>
+        </div>
+      )}
 
-            return (
+      {subTab === 'optimal' && activeOptClient && (
+        <div className="scroll-list">
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="grid-2">
+              <div className="field-group">
+                <label className="field-label">대상 이용자</label>
+                <select
+                  className="select"
+                  value={activeOptClient.id}
+                  onChange={(e) => {
+                    setOptClientId(e.target.value);
+                    setOptPreview(null);
+                  }}
+                >
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({getClientVoucherTotalHours(c)}h)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field-group">
+                <label className="field-label">하루 목표 총 시간</label>
+                <select
+                  className="select"
+                  value={optDailyHours}
+                  onChange={(e) => {
+                    setOptDailyHours(Number(e.target.value));
+                    setOptPreview(null);
+                  }}
+                >
+                  <option value={6}>6시간</option>
+                  <option value={8}>8시간</option>
+                  <option value={10}>10시간 (교차 권장)</option>
+                  <option value={12}>12시간 (교차 권장)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* 바우처 잔여 시간 요약 */}
+            <div
+              style={{
+                background: 'var(--surface-muted)',
+                border: '1px solid var(--border)',
+                borderRadius: 8,
+                padding: '7px 9px',
+                fontSize: 12,
+                display: 'flex',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 4,
+              }}
+            >
+              <span>
+                바우처 <strong>{formatHours(voucherTotalMinutes)}h</strong>
+                {clientSummary.otherWeightedWorkMinutes > 0 &&
+                  ` - 타지원사 ${formatHours(clientSummary.otherWeightedWorkMinutes)}h`}
+                {clientSummary.selfWeightedWorkMinutes > 0 &&
+                  ` - 기존본인 ${formatHours(clientSummary.selfWeightedWorkMinutes)}h`}
+              </span>
+              <strong style={{ color: remainingTargetMinutes > 0 ? '#6d28d9' : 'var(--primary)' }}>
+                남은 배정: {formatHours(remainingTargetMinutes)}h
+              </strong>
+            </div>
+
+            {/* 기관이 2곳 이상이면 어느 기관에 얼만큼 더 줄지 배분 */}
+            {agencyB && remainingTargetMinutes > 0 && (
               <div
-                key={r.id}
-                className="card"
                 style={{
-                  borderLeft: `4px solid ${isOther ? '#64748b' : agency.color}`,
-                  opacity: r.active ? 1 : 0.55,
+                  background: '#f5f3ff',
+                  border: '1px solid #ddd6fe',
+                  borderRadius: 8,
+                  padding: '8px 9px',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 5,
+                  gap: 6,
+                  fontSize: 12,
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                  <div style={{ minWidth: 0 }}>
-                    <strong style={{ fontSize: 14 }}>{r.title}</strong>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      {client?.name ?? '-'} · [{dayLabels}] {r.startTime}~{r.endTime}
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => onSaveRoutine({ ...r, active: !r.active })}
-                    >
-                      {r.active ? '켜짐' : '꺼짐'}
-                    </button>
-                    <button type="button" className="btn btn-sm" onClick={() => setEditing(r)}>
-                      <Edit3 size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger"
-                      onClick={() => onDeleteRoutine(r.id)}
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
+                <div style={{ fontWeight: 700, color: '#4c1d95' }}>
+                  어느 기관에 얼만큼 배정할까요? ({optSharePct}% : {100 - optSharePct}%)
                 </div>
-                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                  {(hasExtraAgencies || isOther) && (
-                    <span className={`badge ${isOther ? '' : 'badge-primary'}`}>
-                      {isOther ? `타:${getCoworkerDisplayName(r, settings)}` : agency.shortName}
-                    </span>
-                  )}
-                  <span className="badge">{ACTIVITY_CATEGORY_SHORT[r.category]}</span>
-                  {r.skipHolidays && <span className="badge badge-primary">공휴일 제외</span>}
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={optSharePct}
+                  onChange={(e) => {
+                    setOptSharePct(Number(e.target.value));
+                    setOptPreview(null);
+                  }}
+                />
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                  <span style={{ color: agencyA.color }}>
+                    {agencyA.shortName}: {formatHours(targetAMinutes)}h
+                  </span>
+                  <span style={{ color: agencyB.color }}>
+                    {agencyB.shortName}: {formatHours(targetBMinutes)}h
+                  </span>
                 </div>
               </div>
-            );
-          })
-        )}
-      </div>
+            )}
 
-      {/* 자동 배정 미리보기 모달 */}
+            <div className="grid-2">
+              <div className="field-group">
+                <label className="field-label">시작 시각</label>
+                <input
+                  type="time"
+                  className="input"
+                  value={optStartTime}
+                  onChange={(e) => {
+                    setOptStartTime(e.target.value);
+                    setOptPreview(null);
+                  }}
+                />
+              </div>
+              {agencyB ? (
+                <div className="field-group">
+                  <label className="field-label">교차 휴식시간</label>
+                  <select
+                    className="select"
+                    value={optCrossBreak}
+                    onChange={(e) => {
+                      setOptCrossBreak(Number(e.target.value));
+                      setOptPreview(null);
+                    }}
+                  >
+                    <option value={30}>30분</option>
+                    <option value={60}>60분 (권장)</option>
+                  </select>
+                </div>
+              ) : (
+                <div className="field-group" style={{ justifyContent: 'flex-end' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, minHeight: 34 }}>
+                    <input
+                      type="checkbox"
+                      checked={optSkipHolidays}
+                      onChange={(e) => setOptSkipHolidays(e.target.checked)}
+                    />
+                    법정공휴일 제외
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <div className="field-group">
+              <label className="field-label">배정 가능 요일</label>
+              <div className="weekday-picker">
+                {orderedWeekdays.map((wd) => {
+                  const selected = optWeekdays.includes(wd);
+                  return (
+                    <button
+                      key={wd}
+                      type="button"
+                      className={`weekday-btn ${selected ? 'selected' : ''}`}
+                      onClick={() => {
+                        setOptWeekdays((prev) =>
+                          selected ? prev.filter((d) => d !== wd) : [...prev, wd],
+                        );
+                        setOptPreview(null);
+                      }}
+                    >
+                      {WEEKDAY_NAMES_KO[wd]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {agencyB && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={optSkipHolidays}
+                  onChange={(e) => setOptSkipHolidays(e.target.checked)}
+                />
+                법정공휴일 자동 제외 (일요일 선택 시 1.5배 4h 상한 반영)
+              </label>
+            )}
+
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ flex: 1, background: '#6d28d9', borderColor: '#6d28d9' }}
+                disabled={remainingTargetMinutes < 60 || optWeekdays.length === 0}
+                onClick={handleRunOptimalPreview}
+              >
+                <Sparkles size={15} /> 최적 시간표 자동 생성
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={() => {
+                  if (window.confirm(`${yearMonth}의 자동 생성 일정을 모두 비울까요?`)) {
+                    onClearRoutineEntriesInMonth(yearMonth, activeOptClient.id);
+                    setOptPreview(null);
+                    setFeedback('자동 생성 일정을 비웠습니다.');
+                  }
+                }}
+              >
+                비우기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'weekly' && (
+        <>
+          <div className="card" style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 7 }}>
+            <div className="card-header" style={{ marginBottom: 0 }}>
+              <h2 className="card-title">
+                <Wand2 size={16} /> {yearMonth.replace('-', '년 ')}월 루틴 채우기
+              </h2>
+              <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
+                <Plus size={14} /> 루틴 추가
+              </button>
+            </div>
+
+            <select
+              className="select"
+              value={limitMode}
+              onChange={(e) => {
+                setLimitMode(e.target.value as RoutineLimitMode);
+                setPreview(null);
+              }}
+            >
+              <option value="skip">한도 준수 — 일 8h·주 40h 넘으면 건너뛰기</option>
+              <option value="clamp">남은 시간 맞춤 — 남은 한도에 맞춰 종료시각 단축</option>
+              <option value="allow">한도 무시하고 모두 채우기</option>
+            </select>
+
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ flex: 1 }}
+                onClick={handleRunPreview}
+                disabled={visibleRoutines.filter((r) => r.active).length === 0}
+              >
+                <Wand2 size={14} /> 미리보기
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={() => {
+                  if (window.confirm(`${yearMonth}의 루틴 자동 생성 일정만 삭제할까요?`)) {
+                    onClearRoutineEntriesInMonth(
+                      yearMonth,
+                      selectedClientId === 'ALL' ? undefined : selectedClientId,
+                    );
+                    setPreview(null);
+                    setFeedback('이번 달 루틴 자동 일정을 비웠습니다.');
+                  }
+                }}
+              >
+                비우기
+              </button>
+            </div>
+          </div>
+
+          <div className="scroll-list">
+            {visibleRoutines.length === 0 ? (
+              <div
+                className="card"
+                style={{ textAlign: 'center', padding: '24px 12px', color: 'var(--text-subtle)', fontSize: 13 }}
+              >
+                <Repeat size={20} style={{ marginBottom: 6, opacity: 0.6 }} />
+                <div>등록된 요일별 반복 루틴이 없습니다.</div>
+              </div>
+            ) : (
+              visibleRoutines.map((r) => {
+                const client = clientsById[r.clientId];
+                const isOther = r.workerRole === 'other';
+                const agency = getAgencyForEntry(r.agencyId, settings);
+                const dayLabels = orderedWeekdays
+                  .filter((d) => r.weekdays.includes(d))
+                  .map((d) => WEEKDAY_NAMES_KO[d])
+                  .join('·');
+
+                return (
+                  <div
+                    key={r.id}
+                    className="card"
+                    style={{
+                      borderLeft: `4px solid ${isOther ? '#64748b' : agency.color}`,
+                      opacity: r.active ? 1 : 0.55,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 5,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <strong style={{ fontSize: 14 }}>{r.title}</strong>
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                          {client?.name ?? '-'} · [{dayLabels}] {r.startTime}~{r.endTime}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => onSaveRoutine({ ...r, active: !r.active })}
+                        >
+                          {r.active ? '켜짐' : '꺼짐'}
+                        </button>
+                        <button type="button" className="btn btn-sm" onClick={() => setEditing(r)}>
+                          <Edit3 size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          onClick={() => onDeleteRoutine(r.id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      {(hasExtraAgencies || isOther) && (
+                        <span className={`badge ${isOther ? '' : 'badge-primary'}`}>
+                          {isOther ? `타:${getCoworkerDisplayName(r, settings)}` : agency.shortName}
+                        </span>
+                      )}
+                      <span className="badge">{ACTIVITY_CATEGORY_SHORT[r.category]}</span>
+                      {r.skipHolidays && <span className="badge badge-primary">공휴일 제외</span>}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </>
+      )}
+
+      {/* 최적 시간표 미리보기 모달 */}
+      {optPreview && (
+        <div className="modal-backdrop" onClick={() => setOptPreview(null)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: 16 }}>최적 시간표 미리보기</h3>
+              <button type="button" className="btn btn-sm" onClick={() => setOptPreview(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>
+              총 {optPreview.usedDays}일 · {optPreview.proposedEntries.length}건 배정 (환산{' '}
+              {formatHours(optPreview.totalWeightedMinutes)}h / 실근로{' '}
+              {formatHours(optPreview.totalWorkMinutes)}h)
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
+              {settings.agencies
+                .filter((ag) => optPreview.allocatedByAgency[ag.id])
+                .map((ag) => {
+                  const alloc = optPreview.allocatedByAgency[ag.id];
+                  const rem = optPreview.remainingByAgency[ag.id] ?? 0;
+                  return (
+                    <div
+                      key={ag.id}
+                      style={{
+                        border: '1px solid var(--border)',
+                        borderLeft: `4px solid ${ag.color}`,
+                        borderRadius: 8,
+                        padding: '6px 9px',
+                      }}
+                    >
+                      <strong>{ag.name}</strong>: 배정 {formatHours(alloc.weightedMinutes)}h (실근로{' '}
+                      {formatHours(alloc.workMinutes)}h)
+                      {rem > 0 && (
+                        <span style={{ color: 'var(--warn)', marginLeft: 6 }}>
+                          · 미배정 {formatHours(rem)}h
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ flex: 1, background: '#6d28d9', borderColor: '#6d28d9' }}
+                disabled={optPreview.proposedEntries.length === 0}
+                onClick={handleApplyOptimal}
+              >
+                달력에 확정 반영하기
+              </button>
+              <button type="button" className="btn" onClick={() => setOptPreview(null)}>
+                취소
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 요일별 루틴 미리보기 모달 */}
       {preview && (
         <div className="modal-backdrop" onClick={() => setPreview(null)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>

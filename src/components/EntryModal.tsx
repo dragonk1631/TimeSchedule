@@ -161,7 +161,7 @@ export function EntryModal({
       settings.agencies[1]?.id ??
       resolvedDefaultAgencyId,
   );
-  const [splitMode, setSplitMode] = useState<SplitMode>('auto_limit');
+  const [splitMode, setSplitMode] = useState<SplitMode>('half');
   const [customFirstHours, setCustomFirstHours] = useState<number>(4);
   const [breakAMinutes, setBreakAMinutes] = useState<number>(0);
   const [gapMinutes, setGapMinutes] = useState<number>(0);

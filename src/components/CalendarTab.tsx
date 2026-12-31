@@ -375,12 +375,26 @@ export function CalendarTab({
                         </div>
                       )}
 
-                      {/* 중앙: 시작·종료 시각을 네모칸에 꽉 채워 큼직하게 표시 (복수 기관은 최초 시작~최종 종료) */}
+                      {/* 중앙: 통합은 최초 시작~최종 종료 2줄 대형 표시, 개별 기관은 각 파트별 시작~종료 시간 표시 */}
                       {displayEntries.length > 0 ? (
-                        <div className="cal-times-block">
-                          <span className="cal-time-start">{earliestStart}</span>
-                          <span className="cal-time-end">{latestEnd}</span>
-                        </div>
+                        activeAgencyObj && displayEntries.length > 1 ? (
+                          <div className="cal-parts-list">
+                            {displayEntries
+                              .slice()
+                              .sort((a, b) => a.startTime.localeCompare(b.startTime))
+                              .slice(0, 3)
+                              .map((part) => (
+                                <span key={part.id} className="cal-part-line">
+                                  {part.startTime.slice(0, 5)}~{part.endTime.slice(0, 5)}
+                                </span>
+                              ))}
+                          </div>
+                        ) : (
+                          <div className="cal-times-block">
+                            <span className="cal-time-start">{earliestStart}</span>
+                            <span className="cal-time-end">{latestEnd}</span>
+                          </div>
+                        )
                       ) : (
                         <div className="cal-times-block" />
                       )}
