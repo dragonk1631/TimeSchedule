@@ -294,12 +294,29 @@ export function CalendarTab({
                   const primaryWeightedMins = showOtherAsPrimary
                     ? dayOtherWeightedMins
                     : daySelfWeightedMins;
+                  const hasEntryClass =
+                    daySelfMins > 0
+                      ? 'has-self'
+                      : dayOtherMins > 0
+                        ? 'has-other'
+                        : '';
+                  const cellAccentColor =
+                    activeAgencyObj?.color ??
+                    (firstEntry && firstEntry.workerRole !== 'other'
+                      ? getAgencyForEntry(firstEntry.agencyId, settings).color
+                      : '#0f766e');
+                  const hasHolidayBonus = isHoliday && primaryWeightedMins !== primaryMins;
 
                   return (
                     <button
                       key={dateStr}
                       type="button"
-                      className={`cal-day ${bgClass} ${isSelected ? 'selected' : ''} ${isOverDaily ? 'over-limit' : ''}`}
+                      className={`cal-day ${bgClass} ${hasEntryClass} ${isSelected ? 'selected' : ''} ${isOverDaily ? 'over-limit' : ''}`}
+                      style={
+                        daySelfMins > 0 && !isHoliday && wd !== 0
+                          ? ({ '--cell-accent': cellAccentColor } as CSSProperties)
+                          : undefined
+                      }
                       onClick={() => {
                         onSelectDate(dateStr);
                         setCopyFeedback(null);
@@ -317,14 +334,14 @@ export function CalendarTab({
                         {holidayName && <span className="cal-holiday-dot">{holidayName}</span>}
                       </div>
 
-                      {/* 상단 중앙: 총 시간 (본인/타지원사 동일 위치, 일·공휴일 1.5배 괄호 표기) */}
+                      {/* 상단 중앙: 총 시간 (본인/타지원사 동일 위치, 일·공휴일 1.5배 괄호 잘림 방지) */}
                       {primaryMins > 0 && (
                         <div className="cal-hours-wrap">
                           <span
                             className={`cal-hours-pill ${
                               isOverDaily
                                 ? 'over'
-                                : isHoliday
+                                : hasHolidayBonus
                                   ? 'holiday-weighted'
                                   : showOtherAsPrimary
                                     ? 'other'
@@ -332,7 +349,12 @@ export function CalendarTab({
                             }`}
                           >
                             {showOtherAsPrimary && resolvedScope === 'ALL' ? '타' : ''}
-                            {formatHoursWithHoliday(primaryMins, primaryWeightedMins, isHoliday)}
+                            {formatHours(primaryMins)}h
+                            {hasHolidayBonus && (
+                              <span className="bonus-paren">
+                                ({formatHours(primaryWeightedMins)})
+                              </span>
+                            )}
                           </span>
                         </div>
                       )}
