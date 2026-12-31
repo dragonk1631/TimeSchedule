@@ -1,4 +1,15 @@
-import { AlertTriangle, Building2, ChevronDown, ChevronUp, Clock, Plus, Trash2, Users, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Building2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Plus,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
 import { useState } from 'react';
 import type { ActivityCategory, AppSettings, Client, PlanEntry, WorkerRole } from '../types/plan.ts';
 import { ACTIVITY_CATEGORY_LABELS, ACTIVITY_PRESET_TAGS } from '../types/plan.ts';
@@ -14,6 +25,7 @@ import {
   getClientVoucherTotalHours,
   minutesToTimeString,
   parseTimeToMinutes,
+  splitTimeAcrossAgencies,
   summarizeEntries,
   validatePlanEntry,
 } from '../utils/calculations.ts';
@@ -30,9 +42,12 @@ interface EntryModalProps {
   allEntries: PlanEntry[];
   settings: AppSettings;
   onSave: (entry: PlanEntry) => void;
+  onSaveMany?: (entries: PlanEntry[]) => void;
   onDelete?: (entryId: string) => void;
   onClose: () => void;
 }
+
+type SplitMode = 'auto_limit' | 'half' | 'custom';
 
 function getSmartInitialTimes(date: string, allEntries: PlanEntry[]): { start: string; end: string } {
   const sameDay = allEntries
@@ -69,7 +84,6 @@ function pickInitialEntry(
     .sort((a, b) => a.startTime.localeCompare(b.startTime));
   if (sameDay.length === 0) return null;
 
-  // 현재 탭/이용자 필터와 일치하는 기존 일정을 우선 바로 표시
   const filtered = sameDay.filter((e) => {
     if (defaultClientId && e.clientId !== defaultClientId) return false;
     if (defaultWorkerRole === 'other') return e.workerRole === 'other';
@@ -92,6 +106,7 @@ export function EntryModal({
   allEntries,
   settings,
   onSave,
+  onSaveMany,
   onDelete,
   onClose,
 }: EntryModalProps) {
@@ -102,7 +117,6 @@ export function EntryModal({
   const hasExtraAgencies = settings.agencies.length > 1;
   const hasCoworkers = settings.coworkers.length > 0;
 
-  // 기존 등록된 일정이 있으면 별도 목록에서 누르지 않고 바로 폼에 표시
   const initialSelectedEntry = pickInitialEntry(
     initialDate,
     allEntries,
@@ -135,6 +149,19 @@ export function EntryModal({
     initialSelectedEntry?.coworkerId ?? settings.coworkers[0]?.id ?? '',
   );
 
+  // 기관 2곳 이상일 때 분할 배정 상태 (새 본인 일정에서만 활성화)
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [secondAgencyId, setSecondAgencyId] = useState<string>(
+    settings.agencies.find((a) => a.id !== resolvedDefaultAgencyId)?.id ??
+      settings.agencies[1]?.id ??
+      resolvedDefaultAgencyId,
+  );
+  const [splitMode, setSplitMode] = useState<SplitMode>('auto_limit');
+  const [customFirstHours, setCustomFirstHours] = useState<number>(4);
+  const [breakAMinutes, setBreakAMinutes] = useState<number>(0);
+  const [gapMinutes, setGapMinutes] = useState<number>(0);
+  const [breakBMinutes, setBreakBMinutes] = useState<number>(0);
+
   const [clientId, setClientId] = useState(
     initialSelectedEntry?.clientId ?? defaultClientId ?? firstActiveClient?.id ?? '',
   );
@@ -152,6 +179,9 @@ export function EntryModal({
   const [note, setNote] = useState(initialSelectedEntry?.note ?? '');
   const [tagsExpanded, setTagsExpanded] = useState(false);
 
+  const canOfferSplit = !activeEditEntry && workerRole === 'self' && hasExtraAgencies;
+  const isSplitActive = canOfferSplit && splitEnabled;
+
   const sameDayEntries = allEntries
     .filter((e) => e.date === date)
     .sort((a, b) => a.startTime.localeCompare(b.startTime));
@@ -161,13 +191,46 @@ export function EntryModal({
     date,
     startTime,
     endTime,
-    breakMinutes,
+    breakMinutes: isSplitActive ? breakAMinutes + breakBMinutes : breakMinutes,
     workerRole,
     agencyId,
   };
   const breakdown = calculateEntryBreakdown(candidate, settings);
   const validation = validatePlanEntry(candidate, allEntries, settings, activeEditEntry?.id);
   const selectedAgency = getAgencyForEntry(agencyId, settings);
+  const secondAgency = getAgencyForEntry(secondAgencyId, settings);
+
+  // 분할 배정 시 A기관 실근로시간 계산
+  const spanTotal = (() => {
+    const s = parseTimeToMinutes(startTime);
+    let e = parseTimeToMinutes(endTime);
+    if (e <= s) e += 1440;
+    return Math.max(0, e - s);
+  })();
+  const availableWorkTotal = Math.max(0, spanTotal - breakAMinutes - gapMinutes - breakBMinutes);
+  const autoLimitFirstWork = Math.min(
+    availableWorkTotal,
+    Math.max(30, Math.min(validation.dailyRemainingBefore, validation.weeklyRemainingBefore)),
+  );
+  const targetFirstWorkMinutes =
+    splitMode === 'auto_limit'
+      ? autoLimitFirstWork
+      : splitMode === 'half'
+        ? Math.floor(availableWorkTotal / 2 / 30) * 30
+        : Math.round(customFirstHours * 60);
+
+  const splitResult = isSplitActive
+    ? splitTimeAcrossAgencies({
+        startTime,
+        endTime,
+        firstAgencyId: selectedAgency.id,
+        secondAgencyId: secondAgency.id,
+        firstWorkMinutes: targetFirstWorkMinutes,
+        breakAMinutes,
+        gapMinutes,
+        breakBMinutes,
+      })
+    : null;
 
   const selectedClient = clientsById[clientId];
   const yearMonth = date.slice(0, 7);
@@ -176,8 +239,27 @@ export function EntryModal({
   );
   const clientMonthSummary = summarizeEntries(clientMonthEntries, settings);
   const clientVoucherTotal = selectedClient ? getClientVoucherTotalHours(selectedClient) : 0;
+  const effectiveWeightedMinutes =
+    isSplitActive && splitResult?.valid
+      ? splitResult.segments.reduce(
+          (sum, seg) =>
+            sum +
+            calculateEntryBreakdown(
+              {
+                date,
+                startTime: seg.startTime,
+                endTime: seg.endTime,
+                breakMinutes: seg.breakMinutes,
+                workerRole: 'self',
+              },
+              settings,
+            ).weightedWorkMinutes,
+          0,
+        )
+      : breakdown.weightedWorkMinutes;
+
   const clientUsedAfterHours =
-    (clientMonthSummary.totalWeightedWorkMinutes + breakdown.weightedWorkMinutes) / 60;
+    (clientMonthSummary.totalWeightedWorkMinutes + effectiveWeightedMinutes) / 60;
   const clientRemainingAfterHours = clientVoucherTotal - clientUsedAfterHours;
 
   const handleClientChange = (nextClientId: string) => {
@@ -192,6 +274,7 @@ export function EntryModal({
 
   const loadEntryForEdit = (entry: PlanEntry) => {
     setActiveEditEntry(entry);
+    setSplitEnabled(false);
     setWorkerRole(entry.workerRole ?? 'self');
     setAgencyId(entry.agencyId ?? settings.agencies[0]?.id ?? 'agency-1');
     setCoworkerId(entry.coworkerId ?? settings.coworkers[0]?.id ?? '');
@@ -209,6 +292,7 @@ export function EntryModal({
   const resetForNewEntry = () => {
     const smart = getSmartInitialTimes(date, allEntries);
     setActiveEditEntry(null);
+    setSplitEnabled(false);
     setWorkerRole(hasCoworkers ? defaultWorkerRole ?? 'self' : 'self');
     setAgencyId(defaultAgencyId ?? settings.agencies[0]?.id ?? 'agency-1');
     setCoworkerId(settings.coworkers[0]?.id ?? '');
@@ -227,7 +311,34 @@ export function EntryModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!clientId || !validation.validTime) return;
+    if (!clientId) return;
+
+    if (isSplitActive && splitResult?.valid && onSaveMany) {
+      const newEntries: PlanEntry[] = splitResult.segments.map((seg, idx) => ({
+        id: createId('entry'),
+        clientId,
+        date,
+        startTime: seg.startTime,
+        endTime: seg.endTime,
+        breakMinutes: seg.breakMinutes,
+        category,
+        activityDetails: activityDetails.trim(),
+        tags,
+        note: [
+          note.trim(),
+          idx === 0 ? `분할시작(${selectedAgency.shortName})` : `분할종료(${secondAgency.shortName})`,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        workerRole: 'self',
+        agencyId: seg.agencyId,
+      }));
+      onSaveMany(newEntries);
+      onClose();
+      return;
+    }
+
+    if (!validation.validTime) return;
     const chosenCoworker = settings.coworkers.find((c) => c.id === coworkerId);
     onSave({
       id: activeEditEntry?.id ?? createId('entry'),
@@ -263,7 +374,7 @@ export function EntryModal({
           </button>
         </div>
 
-        {/* 같은 날 여러 일정이 있거나 추가 등록이 필요할 때만 표시되는 1줄 전환 바 */}
+        {/* 같은 날 일정 전환 바 */}
         {sameDayEntries.length > 0 && (
           <div className="segmented-bar" aria-label="이 날 일정 전환">
             {sameDayEntries.map((item) => {
@@ -298,7 +409,7 @@ export function EntryModal({
           </div>
         )}
 
-        {/* 타 지원사가 실제로 등록된 경우에만 전환 토글 노출 */}
+        {/* 본인 vs 타 지원사 */}
         {hasCoworkers && (
           <div className="grid-2">
             <button
@@ -311,35 +422,197 @@ export function EntryModal({
             <button
               type="button"
               className={`btn btn-sm ${workerRole === 'other' ? 'btn-primary' : ''}`}
-              onClick={() => setWorkerRole('other')}
+              onClick={() => {
+                setWorkerRole('other');
+                setSplitEnabled(false);
+              }}
             >
               <Users size={14} /> 타 활동지원사
             </button>
           </div>
         )}
 
-        {/* 타기관이 실제로 등록된 경우에만 기관 선택 노출 */}
+        {/* 소속 기관 선택 / 2개 기관 분할 배정 토글 */}
         {workerRole === 'self' && hasExtraAgencies && (
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {settings.agencies.map((ag) => (
-              <button
-                key={ag.id}
-                type="button"
-                className={`chip-pill ${selectedAgency.id === ag.id ? 'active' : ''}`}
-                style={
-                  selectedAgency.id === ag.id
-                    ? { background: ag.color, borderColor: ag.color }
-                    : undefined
-                }
-                onClick={() => setAgencyId(ag.id)}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+              {canOfferSplit && (
+                <button
+                  type="button"
+                  className={`chip-pill ${splitEnabled ? 'active' : ''}`}
+                  style={
+                    splitEnabled
+                      ? { background: '#7c3aed', borderColor: '#7c3aed' }
+                      : { borderColor: '#7c3aed', color: '#6d28d9' }
+                  }
+                  onClick={() => setSplitEnabled((prev) => !prev)}
+                >
+                  기관 분할
+                </button>
+              )}
+              {!isSplitActive &&
+                settings.agencies.map((ag) => (
+                  <button
+                    key={ag.id}
+                    type="button"
+                    className={`chip-pill ${selectedAgency.id === ag.id ? 'active' : ''}`}
+                    style={
+                      selectedAgency.id === ag.id
+                        ? { background: ag.color, borderColor: ag.color }
+                        : undefined
+                    }
+                    onClick={() => setAgencyId(ag.id)}
+                  >
+                    <span
+                      className="color-dot"
+                      style={{ background: selectedAgency.id === ag.id ? '#fff' : ag.color }}
+                    />
+                    {ag.shortName}
+                  </button>
+                ))}
+            </div>
+
+            {isSplitActive && (
+              <div
+                style={{
+                  background: '#f5f3ff',
+                  border: '1px solid #ddd6fe',
+                  borderRadius: 10,
+                  padding: '8px 9px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                  fontSize: 12,
+                }}
               >
-                <span
-                  className="color-dot"
-                  style={{ background: selectedAgency.id === ag.id ? '#fff' : ag.color }}
-                />
-                {ag.name}
-              </button>
-            ))}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <select
+                    className="select"
+                    value={agencyId}
+                    onChange={(e) => {
+                      const nextFirst = e.target.value;
+                      setAgencyId(nextFirst);
+                      if (nextFirst === secondAgencyId) {
+                        const alt = settings.agencies.find((a) => a.id !== nextFirst);
+                        if (alt) setSecondAgencyId(alt.id);
+                      }
+                    }}
+                  >
+                    {settings.agencies.map((ag) => (
+                      <option key={ag.id} value={ag.id}>
+                        시작: {ag.shortName}
+                      </option>
+                    ))}
+                  </select>
+                  <ArrowRight size={15} style={{ flexShrink: 0, color: '#6d28d9' }} />
+                  <select
+                    className="select"
+                    value={secondAgencyId}
+                    onChange={(e) => setSecondAgencyId(e.target.value)}
+                  >
+                    {settings.agencies
+                      .filter((ag) => ag.id !== agencyId)
+                      .map((ag) => (
+                        <option key={ag.id} value={ag.id}>
+                          종료: {ag.shortName}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div className="grid-2" style={{ gap: 5 }}>
+                  <select
+                    className="select"
+                    value={splitMode}
+                    onChange={(e) => setSplitMode(e.target.value as SplitMode)}
+                  >
+                    <option value="auto_limit">{selectedAgency.shortName} 한도 자동 맞춤</option>
+                    <option value="half">절반 나누기 (50:50)</option>
+                    <option value="custom">시작기관 시간 직접 지정</option>
+                  </select>
+                  {splitMode === 'custom' && (
+                    <input
+                      type="number"
+                      min={0.5}
+                      step="0.5"
+                      className="input"
+                      value={customFirstHours}
+                      onChange={(e) => setCustomFirstHours(Math.max(0.5, Number(e.target.value) || 0.5))}
+                      placeholder="A기관 실근로(h)"
+                    />
+                  )}
+                </div>
+
+                <div className="grid-3">
+                  <div className="field-group">
+                    <label className="field-label" style={{ fontSize: 10 }}>
+                      {selectedAgency.shortName} 휴게
+                    </label>
+                    <select
+                      className="select"
+                      style={{ padding: '4px 6px', fontSize: 11 }}
+                      value={breakAMinutes}
+                      onChange={(e) => setBreakAMinutes(Number(e.target.value))}
+                    >
+                      <option value={0}>0분</option>
+                      <option value={30}>30분</option>
+                      <option value={60}>60분</option>
+                    </select>
+                  </div>
+                  <div className="field-group">
+                    <label className="field-label" style={{ fontSize: 10 }}>
+                      전환 휴식
+                    </label>
+                    <select
+                      className="select"
+                      style={{ padding: '4px 6px', fontSize: 11 }}
+                      value={gapMinutes}
+                      onChange={(e) => setGapMinutes(Number(e.target.value))}
+                    >
+                      <option value={0}>0분</option>
+                      <option value={30}>30분</option>
+                      <option value={60}>60분</option>
+                    </select>
+                  </div>
+                  <div className="field-group">
+                    <label className="field-label" style={{ fontSize: 10 }}>
+                      {secondAgency.shortName} 휴게
+                    </label>
+                    <select
+                      className="select"
+                      style={{ padding: '4px 6px', fontSize: 11 }}
+                      value={breakBMinutes}
+                      onChange={(e) => setBreakBMinutes(Number(e.target.value))}
+                    >
+                      <option value={0}>0분</option>
+                      <option value={30}>30분</option>
+                      <option value={60}>60분</option>
+                    </select>
+                  </div>
+                </div>
+
+                {splitResult?.valid ? (
+                  <div style={{ fontSize: 11, color: '#4c1d95', fontWeight: 700, lineHeight: 1.4 }}>
+                    <div>
+                      ① {selectedAgency.shortName}: {splitResult.segments[0].startTime}~
+                      {splitResult.segments[0].endTime} (실근로{' '}
+                      {formatHours(splitResult.segments[0].workMinutes)}h
+                      {breakAMinutes > 0 ? ` · 휴게 ${breakAMinutes}분` : ''})
+                    </div>
+                    <div>
+                      ② {secondAgency.shortName}: {splitResult.segments[1].startTime}~
+                      {splitResult.segments[1].endTime} (실근로{' '}
+                      {formatHours(splitResult.segments[1].workMinutes)}h
+                      {breakBMinutes > 0 ? ` · 휴게 ${breakBMinutes}분` : ''})
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 11, color: 'var(--danger)', fontWeight: 600 }}>
+                    {splitResult?.error}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -388,8 +661,8 @@ export function EntryModal({
           </div>
         </div>
 
-        {/* 시작 시각 / 종료 시각 / 휴게 */}
-        <div className="grid-3">
+        {/* 시작 시각 / 종료 시각 / (단일일 때만 휴게) */}
+        <div className={isSplitActive ? 'grid-2' : 'grid-3'}>
           <div className="field-group">
             <label className="field-label">시작 시각</label>
             <input
@@ -410,82 +683,86 @@ export function EntryModal({
               required
             />
           </div>
-          <div className="field-group">
-            <label className="field-label">휴게(분)</label>
-            <select
-              className="select"
-              value={breakMinutes}
-              onChange={(e) => setBreakMinutes(Number(e.target.value))}
-            >
-              <option value={0}>없음</option>
-              <option value={30}>30분</option>
-              <option value={60}>60분</option>
-              <option value={90}>90분</option>
-            </select>
-          </div>
-        </div>
-
-        {/* 실시간 계산 요약 */}
-        <div
-          style={{
-            background: 'var(--surface-muted)',
-            border: '1px solid var(--border)',
-            borderRadius: 10,
-            padding: '7px 10px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 3,
-            fontSize: 12,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700 }}>
-              <Clock size={13} />{' '}
-              {formatHoursWithHoliday(
-                breakdown.workMinutes,
-                breakdown.weightedWorkMinutes,
-                breakdown.isHoliday,
-              )}
-              {breakdown.isHoliday && (
-                <span className="badge badge-warn">
-                  {breakdown.holidayName ?? '휴일'} {settings.holidayMultiplier}배
-                </span>
-              )}
-            </span>
-            <span style={{ color: 'var(--primary)', fontWeight: 700 }}>
-              {workerRole === 'self'
-                ? `예상 ${formatCurrency(breakdown.estimatedPay)}`
-                : '타지원사 근무'}
-            </span>
-          </div>
-
-          {workerRole === 'self' && (
-            <div style={{ color: 'var(--text-muted)', display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 11 }}>
-              <span>
-                {selectedAgency.shortName} 일{' '}
-                <strong style={{ color: validation.exceedsAgencyDailyLimit ? 'var(--danger)' : 'inherit' }}>
-                  {formatHours(validation.agencyDayMinutesAfter)}/{selectedAgency.dailyLimitHours}h
-                </strong>
-              </span>
-              <span>
-                주{' '}
-                <strong style={{ color: validation.exceedsAgencyWeeklyLimit ? 'var(--danger)' : 'inherit' }}>
-                  {formatHours(validation.agencyWeekMinutesAfter)}/{selectedAgency.weeklyLimitHours}h
-                </strong>
-              </span>
-              {selectedClient && (
-                <span>
-                  잔여{' '}
-                  <strong style={{ color: clientRemainingAfterHours < 0 ? 'var(--danger)' : 'var(--primary)' }}>
-                    {clientRemainingAfterHours.toFixed(1)}h
-                  </strong>
-                </span>
-              )}
+          {!isSplitActive && (
+            <div className="field-group">
+              <label className="field-label">휴게(분)</label>
+              <select
+                className="select"
+                value={breakMinutes}
+                onChange={(e) => setBreakMinutes(Number(e.target.value))}
+              >
+                <option value={0}>없음</option>
+                <option value={30}>30분</option>
+                <option value={60}>60분</option>
+                <option value={90}>90분</option>
+              </select>
             </div>
           )}
         </div>
 
-        {!validation.validTime && (
+        {/* 실시간 계산 요약 */}
+        {!isSplitActive && (
+          <div
+            style={{
+              background: 'var(--surface-muted)',
+              border: '1px solid var(--border)',
+              borderRadius: 10,
+              padding: '7px 10px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 3,
+              fontSize: 12,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700 }}>
+                <Clock size={13} />{' '}
+                {formatHoursWithHoliday(
+                  breakdown.workMinutes,
+                  breakdown.weightedWorkMinutes,
+                  breakdown.isHoliday,
+                )}
+                {breakdown.isHoliday && (
+                  <span className="badge badge-warn">
+                    {breakdown.holidayName ?? '휴일'} {settings.holidayMultiplier}배
+                  </span>
+                )}
+              </span>
+              <span style={{ color: 'var(--primary)', fontWeight: 700 }}>
+                {workerRole === 'self'
+                  ? `예상 ${formatCurrency(breakdown.estimatedPay)}`
+                  : '타지원사 근무'}
+              </span>
+            </div>
+
+            {workerRole === 'self' && (
+              <div style={{ color: 'var(--text-muted)', display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 11 }}>
+                <span>
+                  {selectedAgency.shortName} 일{' '}
+                  <strong style={{ color: validation.exceedsAgencyDailyLimit ? 'var(--danger)' : 'inherit' }}>
+                    {formatHours(validation.agencyDayMinutesAfter)}/{selectedAgency.dailyLimitHours}h
+                  </strong>
+                </span>
+                <span>
+                  주{' '}
+                  <strong style={{ color: validation.exceedsAgencyWeeklyLimit ? 'var(--danger)' : 'inherit' }}>
+                    {formatHours(validation.agencyWeekMinutesAfter)}/{selectedAgency.weeklyLimitHours}h
+                  </strong>
+                </span>
+                {selectedClient && (
+                  <span>
+                    잔여{' '}
+                    <strong style={{ color: clientRemainingAfterHours < 0 ? 'var(--danger)' : 'var(--primary)' }}>
+                      {clientRemainingAfterHours.toFixed(1)}h
+                    </strong>
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {!isSplitActive && !validation.validTime && (
           <div className="alert alert-danger" style={{ padding: '6px 9px' }}>
             <AlertTriangle size={14} />
             <span>종료 시각과 휴게시간을 확인해 주세요.</span>
@@ -506,7 +783,7 @@ export function EntryModal({
           </div>
         )}
 
-        {(validation.exceedsAgencyDailyLimit || validation.exceedsAgencyWeeklyLimit) && (
+        {!isSplitActive && (validation.exceedsAgencyDailyLimit || validation.exceedsAgencyWeeklyLimit) && (
           <div className="alert alert-warn" style={{ padding: '6px 9px' }}>
             <AlertTriangle size={14} />
             <span>
@@ -600,9 +877,13 @@ export function EntryModal({
             type="submit"
             className="btn btn-primary"
             style={{ flex: 1 }}
-            disabled={!validation.validTime || !clientId}
+            disabled={isSplitActive ? !splitResult?.valid || !clientId : !validation.validTime || !clientId}
           >
-            {activeEditEntry ? '수정 저장' : '시간 등록'}
+            {isSplitActive
+              ? '분할 저장 (2건)'
+              : activeEditEntry
+                ? '수정 저장'
+                : '시간 등록'}
           </button>
         </div>
       </form>

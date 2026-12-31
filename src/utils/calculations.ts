@@ -649,3 +649,91 @@ export function generateRoutinePreview(
     totalMinutes,
   };
 }
+
+export interface AgencySplitSegment {
+  agencyId: string;
+  startTime: string;
+  endTime: string;
+  breakMinutes: number;
+  workMinutes: number;
+}
+
+export interface AgencySplitResult {
+  valid: boolean;
+  error?: string;
+  segments: AgencySplitSegment[];
+}
+
+/**
+ * 전체 일정(startTime ~ endTime)을 A기관(시작) → B기관(종료)으로 모순 없이 분할합니다.
+ * - A기관 실근로시간(firstWorkMinutes) + A기관 휴게(breakA) 만큼 A기관이 점유
+ * - 두 기관 사이 전환 휴식(gapMinutes)이 있으면 그 이후에 B기관 시작
+ * - B기관은 B_start ~ endTime (단, endTime이 24:00을 넘기지 않도록 조정)
+ *   ※ gapMinutes가 0보다 크고 전체 종료시각을 고정하고 싶을 때는 B기관 실근로에서 차감되도록,
+ *     A의 휴게 + 전환휴식 + B의 휴게가 총 체류시간 안에 들어가는지 검증합니다.
+ */
+export function splitTimeAcrossAgencies(params: {
+  startTime: string;
+  endTime: string;
+  firstAgencyId: string;
+  secondAgencyId: string;
+  firstWorkMinutes: number;
+  breakAMinutes: number;
+  gapMinutes: number;
+  breakBMinutes: number;
+}): AgencySplitResult {
+  const { start, end } = getIntervalSpan(params.startTime, params.endTime);
+  const totalSpan = Math.max(0, end - start);
+  const breakA = Math.max(0, params.breakAMinutes || 0);
+  const gap = Math.max(0, params.gapMinutes || 0);
+  const breakB = Math.max(0, params.breakBMinutes || 0);
+
+  const totalAvailableWork = totalSpan - breakA - gap - breakB;
+  if (totalAvailableWork < 60) {
+    return {
+      valid: false,
+      error: '휴게/전환 시간을 제외한 총 실근로시간이 최소 1시간 이상이어야 합니다.',
+      segments: [],
+    };
+  }
+
+  const minWork = 30;
+  const clampedFirstWork = Math.min(
+    Math.max(minWork, Math.round(params.firstWorkMinutes)),
+    totalAvailableWork - minWork,
+  );
+  const secondWork = totalAvailableWork - clampedFirstWork;
+
+  const firstEnd = start + clampedFirstWork + breakA;
+  const secondStart = firstEnd + gap;
+  const secondEnd = secondStart + secondWork + breakB;
+
+  if (secondEnd > 1440) {
+    return {
+      valid: false,
+      error: '분할된 종료 시각이 자정(24:00)을 넘습니다.',
+      segments: [],
+    };
+  }
+
+  return {
+    valid: true,
+    segments: [
+      {
+        agencyId: params.firstAgencyId,
+        startTime: minutesToTimeString(start),
+        endTime: minutesToTimeString(firstEnd),
+        breakMinutes: breakA,
+        workMinutes: clampedFirstWork,
+      },
+      {
+        agencyId: params.secondAgencyId,
+        startTime: minutesToTimeString(secondStart),
+        endTime: minutesToTimeString(secondEnd),
+        breakMinutes: breakB,
+        workMinutes: secondWork,
+      },
+    ],
+  };
+}
+

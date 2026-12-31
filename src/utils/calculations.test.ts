@@ -7,6 +7,7 @@ import {
   formatHoursWithHoliday,
   generateRoutinePreview,
   getWeekRange,
+  splitTimeAcrossAgencies,
   summarizeEntries,
   validatePlanEntry,
 } from './calculations.ts';
@@ -276,4 +277,28 @@ test('일요일·공휴일 1.5배 환산 시간 및 달력 시각 표기 포맷 
   const summary = summarizeEntries([sunEntry, monEntry], baseSettings);
   assert.equal(summary.totalWorkMinutes, 480); // 실근로 8h
   assert.equal(summary.totalWeightedWorkMinutes, 600); // 환산 6h + 4h = 10h
+});
+
+test('두 기관 시간 분할 배정 시 휴게·전환 시간 포함 모순 없는 연속 시간 검증', () => {
+  // 09:00 ~ 19:00 (총 10시간 = 600분), A휴게 30분 + 전환휴식 30분 + B휴게 30분 = 90분 제외 → 총 실근로 510분(8.5h)
+  // A기관 300분(5h) 지정 시: A 09:00~14:30 (실근로 5h), 전환 14:30~15:00, B 15:00~19:00 (실근로 3.5h)
+  const res = splitTimeAcrossAgencies({
+    startTime: '09:00',
+    endTime: '19:00',
+    firstAgencyId: 'agency-1',
+    secondAgencyId: 'agency-2',
+    firstWorkMinutes: 300,
+    breakAMinutes: 30,
+    gapMinutes: 30,
+    breakBMinutes: 30,
+  });
+
+  assert.equal(res.valid, true);
+  assert.equal(res.segments.length, 2);
+  assert.equal(res.segments[0].startTime, '09:00');
+  assert.equal(res.segments[0].endTime, '14:30');
+  assert.equal(res.segments[0].workMinutes, 300);
+  assert.equal(res.segments[1].startTime, '15:00');
+  assert.equal(res.segments[1].endTime, '19:00');
+  assert.equal(res.segments[1].workMinutes, 210);
 });

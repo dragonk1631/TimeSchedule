@@ -222,8 +222,10 @@ export function CalendarTab({
                   ? `${formatHours(weekSelfWeightedMins)}h`
                   : `${formatHours(weekCombinedWeightedMins)}h`;
 
+            // 전체(통합) 달력에서는 두 기관 합산이 주 40시간을 넘어도 에러 표시하지 않음.
+            // 개별 기관 탭에서만 해당 기관의 주간 한도 초과 여부를 표시.
             const weekOverClass =
-              resolvedScope === 'OTHER'
+              activeAgencyObj === null
                 ? ''
                 : week.hasAnyAgencyOver
                   ? 'over'
@@ -268,41 +270,33 @@ export function CalendarTab({
                   );
 
                   const isOverDaily =
-                    resolvedScope === 'OTHER'
+                    activeAgencyObj === null
                       ? false
-                      : activeAgencyObj
-                        ? entries
-                            .filter(
-                              (e) =>
-                                e.date === dateStr &&
-                                e.workerRole !== 'other' &&
-                                getAgencyForEntry(e.agencyId, settings).id === activeAgencyObj.id,
-                            )
-                            .reduce(
-                              (s, e) => s + calculateEntryBreakdown(e, settings).workMinutes,
-                              0,
-                            ) >
-                          activeAgencyObj.dailyLimitHours * 60
-                        : settings.agencies.some(
-                            (ag) =>
-                              entries
-                                .filter(
-                                  (e) =>
-                                    e.date === dateStr &&
-                                    e.workerRole !== 'other' &&
-                                    getAgencyForEntry(e.agencyId, settings).id === ag.id,
-                                )
-                                .reduce(
-                                  (s, e) => s + calculateEntryBreakdown(e, settings).workMinutes,
-                                  0,
-                                ) >
-                              ag.dailyLimitHours * 60,
-                          );
+                      : entries
+                          .filter(
+                            (e) =>
+                              e.date === dateStr &&
+                              e.workerRole !== 'other' &&
+                              getAgencyForEntry(e.agencyId, settings).id === activeAgencyObj.id,
+                          )
+                          .reduce(
+                            (s, e) => s + calculateEntryBreakdown(e, settings).workMinutes,
+                            0,
+                          ) >
+                        activeAgencyObj.dailyLimitHours * 60;
 
                   const isSelected = dateStr === selectedDate;
                   const uniqueClientIds = Array.from(new Set(dayEntries.map((e) => e.clientId)));
                   const firstEntry = dayEntries[0];
                   const bgClass = isHoliday || wd === 0 ? 'sun-bg' : wd === 6 ? 'sat-bg' : '';
+
+                  // 타지원사 탭이거나, 통합 탭에서 타지원사 일정만 있는 날도 동일한 상단 중앙 총시간 + 중앙 대형 시각으로 표시
+                  const showOtherAsPrimary =
+                    resolvedScope === 'OTHER' || (daySelfMins === 0 && dayOtherMins > 0);
+                  const primaryMins = showOtherAsPrimary ? dayOtherMins : daySelfMins;
+                  const primaryWeightedMins = showOtherAsPrimary
+                    ? dayOtherWeightedMins
+                    : daySelfWeightedMins;
 
                   return (
                     <button
@@ -326,13 +320,22 @@ export function CalendarTab({
                         {holidayName && <span className="cal-holiday-dot">{holidayName}</span>}
                       </div>
 
-                      {/* 상단 중앙: 총 시간 (일·공휴일 1.5배 괄호 표기) 크게 표시 */}
-                      {daySelfMins > 0 && (
+                      {/* 상단 중앙: 총 시간 (본인/타지원사 동일 위치, 일·공휴일 1.5배 괄호 표기) */}
+                      {primaryMins > 0 && (
                         <div className="cal-hours-wrap">
                           <span
-                            className={`cal-hours-pill ${isOverDaily ? 'over' : isHoliday ? 'holiday-weighted' : ''}`}
+                            className={`cal-hours-pill ${
+                              isOverDaily
+                                ? 'over'
+                                : isHoliday
+                                  ? 'holiday-weighted'
+                                  : showOtherAsPrimary
+                                    ? 'other'
+                                    : ''
+                            }`}
                           >
-                            {formatHoursWithHoliday(daySelfMins, daySelfWeightedMins, isHoliday)}
+                            {showOtherAsPrimary && resolvedScope === 'ALL' ? '타' : ''}
+                            {formatHoursWithHoliday(primaryMins, primaryWeightedMins, isHoliday)}
                           </span>
                         </div>
                       )}
@@ -351,10 +354,10 @@ export function CalendarTab({
                         <span className="cal-more-badge">+{dayEntries.length - 1}</span>
                       )}
 
-                      {/* 하단 좌측: 타지원사 시간 또는 이용자 구분 점 (2명 이상일 때만) */}
-                      {(dayOtherMins > 0 || uniqueClientIds.length > 1) && (
+                      {/* 하단 좌측: 통합 탭에서 본인+타지원사 모두 있는 날의 보조 타지원사 배지 */}
+                      {((!showOtherAsPrimary && dayOtherMins > 0) || uniqueClientIds.length > 1) && (
                         <div className="cal-day-bottom">
-                          {dayOtherMins > 0 ? (
+                          {!showOtherAsPrimary && dayOtherMins > 0 ? (
                             <span className="cal-hours-pill other">
                               타{formatHoursWithHoliday(dayOtherMins, dayOtherWeightedMins, isHoliday)}
                             </span>
@@ -457,6 +460,7 @@ export function CalendarTab({
           allEntries={entries}
           settings={settings}
           onSave={onSaveEntry}
+          onSaveMany={onAddManyEntries}
           onDelete={onDeleteEntry}
           onClose={() => setModalOpen(false)}
         />
