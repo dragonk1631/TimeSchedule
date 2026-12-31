@@ -6,7 +6,7 @@ import type { AppSettings, Client, PlanEntry } from '../types/plan.ts';
 import { ACTIVITY_CATEGORY_SHORT } from '../types/plan.ts';
 import {
   WEEKDAY_NAMES_KO,
-  calculateEntryBreakdown,
+  buildEntryBreakdownMap,
   formatCurrency,
   formatHours,
   formatHoursWithHoliday,
@@ -80,6 +80,7 @@ export function ExportTab({
   const clientAllSummary = summarizeEntries(clientAllMonthEntries, settings);
 
   const summary = summarizeEntries(monthEntries, settings);
+  const breakdownMap = buildEntryBreakdownMap(monthEntries, settings);
   const [year, month] = yearMonth.split('-');
   const voucherTotal = activeClient ? getClientVoucherTotalHours(activeClient) : null;
   const allPlannedHours = clientAllSummary.totalWeightedWorkMinutes / 60;
@@ -299,7 +300,7 @@ export function ExportTab({
                 </tr>
               ) : (
                 monthEntries.map((entry) => {
-                  const b = calculateEntryBreakdown(entry, settings);
+                  const b = breakdownMap[entry.id];
                   const wd = WEEKDAY_NAMES_KO[getWeekday(entry.date)];
                   const dayNum = Number(entry.date.slice(8, 10));
                   const details = [entry.tags.join(', '), entry.activityDetails]

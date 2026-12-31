@@ -22,6 +22,7 @@ import {
   formatHours,
   formatHoursWithHoliday,
   getAgencyForEntry,
+  getAlreadyHolidayBonusedMinutesForDate,
   getClientVoucherTotalHours,
   minutesToTimeString,
   parseTimeToMinutes,
@@ -195,10 +196,18 @@ export function EntryModal({
     workerRole,
     agencyId,
   };
-  const breakdown = calculateEntryBreakdown(candidate, settings);
+  const alreadyHolidayBonused = getAlreadyHolidayBonusedMinutesForDate(
+    allEntries,
+    date,
+    workerRole,
+    settings,
+    activeEditEntry?.id,
+  );
+  const breakdown = calculateEntryBreakdown(candidate, settings, alreadyHolidayBonused);
   const validation = validatePlanEntry(candidate, allEntries, settings, activeEditEntry?.id);
   const selectedAgency = getAgencyForEntry(agencyId, settings);
   const secondAgency = getAgencyForEntry(secondAgencyId, settings);
+  const isBreakShort = !isSplitActive && workerRole === 'self' && breakMinutes < breakdown.requiredBreakMinutes;
 
   // 분할 배정 시 A기관 실근로시간 계산
   const spanTotal = (() => {
@@ -598,13 +607,41 @@ export function EntryModal({
                       {splitResult.segments[0].endTime} (실근로{' '}
                       {formatHours(splitResult.segments[0].workMinutes)}h
                       {breakAMinutes > 0 ? ` · 휴게 ${breakAMinutes}분` : ''})
+                      {breakAMinutes < splitResult.segments[0].requiredBreakMinutes && (
+                        <span style={{ color: 'var(--danger)', marginLeft: 4 }}>
+                          [필수휴게 {splitResult.segments[0].requiredBreakMinutes}분]
+                        </span>
+                      )}
                     </div>
                     <div>
                       ② {secondAgency.shortName}: {splitResult.segments[1].startTime}~
                       {splitResult.segments[1].endTime} (실근로{' '}
                       {formatHours(splitResult.segments[1].workMinutes)}h
                       {breakBMinutes > 0 ? ` · 휴게 ${breakBMinutes}분` : ''})
+                      {breakBMinutes < splitResult.segments[1].requiredBreakMinutes && (
+                        <span style={{ color: 'var(--danger)', marginLeft: 4 }}>
+                          [필수휴게 {splitResult.segments[1].requiredBreakMinutes}분]
+                        </span>
+                      )}
                     </div>
+                    {(breakAMinutes < splitResult.segments[0].requiredBreakMinutes ||
+                      breakBMinutes < splitResult.segments[1].requiredBreakMinutes) && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ marginTop: 4, minHeight: 24, padding: '2px 8px', fontSize: 11 }}
+                        onClick={() => {
+                          setBreakAMinutes(
+                            Math.max(breakAMinutes, splitResult.segments[0].requiredBreakMinutes),
+                          );
+                          setBreakBMinutes(
+                            Math.max(breakBMinutes, splitResult.segments[1].requiredBreakMinutes),
+                          );
+                        }}
+                      >
+                        필수 휴게 자동 적용 (4h↑ 30분 / 8h↑ 60분)
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div style={{ fontSize: 11, color: 'var(--danger)', fontWeight: 600 }}>
@@ -725,6 +762,7 @@ export function EntryModal({
                 {breakdown.isHoliday && (
                   <span className="badge badge-warn">
                     {breakdown.holidayName ?? '휴일'} {settings.holidayMultiplier}배
+                    (최대 {settings.holidayBonusCapHours ?? 4}h)
                   </span>
                 )}
               </span>
@@ -759,6 +797,23 @@ export function EntryModal({
                 )}
               </div>
             )}
+          </div>
+        )}
+
+        {!isSplitActive && isBreakShort && (
+          <div className="alert alert-warn" style={{ padding: '6px 9px', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              <AlertTriangle size={14} />
+              필수 휴게 <strong>{breakdown.requiredBreakMinutes}분</strong> 미달 (4h↑ 30분 / 8h↑ 60분)
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ minHeight: 24, padding: '2px 7px', fontSize: 11, flexShrink: 0 }}
+              onClick={() => setBreakMinutes(breakdown.requiredBreakMinutes)}
+            >
+              자동 적용
+            </button>
           </div>
         )}
 

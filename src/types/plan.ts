@@ -114,6 +114,7 @@ export interface AppSettings {
   baseHourlyWage: number;
   nightMultiplier: number;
   holidayMultiplier: number;
+  holidayBonusCapHours?: number; // 일·공휴일 1.5배 최대 적용 시간 상한 (기본 4시간)
   saturdayIsHoliday: boolean;
   dailyLimitHours: number;
   weeklyLimitHours: number;
@@ -133,8 +134,10 @@ export interface AppDataState {
 export interface EntryBreakdown {
   spanMinutes: number;
   breakMinutes: number;
+  requiredBreakMinutes: number;
   workMinutes: number;
-  weightedWorkMinutes: number; // 일요일·공휴일 가산(기본 1.5배) 적용 시간(분)
+  weightedWorkMinutes: number; // 일요일·공휴일 가산(1.5배, 일 최대 4시간 상한) 적용 시간(분)
+  holidayBonusMinutes: number; // 실제 1.5배 가산이 적용된 시간(분)
   dayWorkMinutes: number;
   nightWorkMinutes: number;
   isHoliday: boolean;

@@ -5,7 +5,7 @@ import { createId } from '../storage/usePlanStore.ts';
 import {
   WEEKDAY_NAMES_KO,
   buildCalendarWeeks,
-  calculateEntryBreakdown,
+  buildEntryBreakdownMap,
   formatHours,
   formatHoursWithHoliday,
   getAgencyForEntry,
@@ -82,6 +82,7 @@ export function CalendarTab({
       : entries;
 
   const weeks = buildCalendarWeeks(yearMonth, weekLimitEntries, settings);
+  const breakdownMap = buildEntryBreakdownMap(entries, settings);
   const orderedWeekdays =
     settings.weekStartsOn === 1 ? [1, 2, 3, 4, 5, 6, 0] : [0, 1, 2, 3, 4, 5, 6];
 
@@ -251,21 +252,17 @@ export function CalendarTab({
                   const selfEntries = dayEntries.filter((e) => e.workerRole !== 'other');
                   const otherEntries = dayEntries.filter((e) => e.workerRole === 'other');
 
-                  const daySelfBreakdowns = selfEntries.map((e) =>
-                    calculateEntryBreakdown(e, settings),
-                  );
-                  const dayOtherBreakdowns = otherEntries.map((e) =>
-                    calculateEntryBreakdown(e, settings),
-                  );
+                  const daySelfBreakdowns = selfEntries.map((e) => breakdownMap[e.id]);
+                  const dayOtherBreakdowns = otherEntries.map((e) => breakdownMap[e.id]);
 
-                  const daySelfMins = daySelfBreakdowns.reduce((s, b) => s + b.workMinutes, 0);
+                  const daySelfMins = daySelfBreakdowns.reduce((s, b) => s + (b?.workMinutes ?? 0), 0);
                   const daySelfWeightedMins = daySelfBreakdowns.reduce(
-                    (s, b) => s + b.weightedWorkMinutes,
+                    (s, b) => s + (b?.weightedWorkMinutes ?? 0),
                     0,
                   );
-                  const dayOtherMins = dayOtherBreakdowns.reduce((s, b) => s + b.workMinutes, 0);
+                  const dayOtherMins = dayOtherBreakdowns.reduce((s, b) => s + (b?.workMinutes ?? 0), 0);
                   const dayOtherWeightedMins = dayOtherBreakdowns.reduce(
-                    (s, b) => s + b.weightedWorkMinutes,
+                    (s, b) => s + (b?.weightedWorkMinutes ?? 0),
                     0,
                   );
 
@@ -280,7 +277,7 @@ export function CalendarTab({
                               getAgencyForEntry(e.agencyId, settings).id === activeAgencyObj.id,
                           )
                           .reduce(
-                            (s, e) => s + calculateEntryBreakdown(e, settings).workMinutes,
+                            (s, e) => s + (breakdownMap[e.id]?.workMinutes ?? 0),
                             0,
                           ) >
                         activeAgencyObj.dailyLimitHours * 60;
@@ -420,7 +417,7 @@ export function CalendarTab({
               ? '일정 없음 · 날짜를 눌러 바로 입력'
               : selectedDayEntries
                   .map((e) => {
-                    const b = calculateEntryBreakdown(e, settings);
+                    const b = breakdownMap[e.id];
                     return `${clientsById[e.clientId]?.name ?? '-'} ${e.startTime}~${e.endTime} ${formatHoursWithHoliday(b.workMinutes, b.weightedWorkMinutes, b.isHoliday)}(${getEntryWorkerAgencyLabel(e, settings)})`;
                   })
                   .join(' / ')}

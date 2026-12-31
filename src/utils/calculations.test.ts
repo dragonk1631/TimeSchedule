@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { AppSettings, PlanEntry, WeeklyRoutine } from '../types/plan.ts';
 import {
+  buildEntryBreakdownMap,
   calculateEntryBreakdown,
+  calculateRequiredBreakMinutes,
   formatCompactTimeRange,
   formatHoursWithHoliday,
   generateRoutinePreview,
@@ -301,4 +303,59 @@ test('두 기관 시간 분할 배정 시 휴게·전환 시간 포함 모순 �
   assert.equal(res.segments[1].startTime, '15:00');
   assert.equal(res.segments[1].endTime, '19:00');
   assert.equal(res.segments[1].workMinutes, 210);
+  assert.equal(res.segments[0].requiredBreakMinutes, 30); // 5h -> 필수 30분
+  assert.equal(res.segments[1].requiredBreakMinutes, 0); // 3.5h -> 0분
+});
+
+test('필수 휴게시간(4h↑ 30분 / 8h↑ 60분) 및 휴일 1.5배 최대 4시간 상한 검증', () => {
+  assert.equal(calculateRequiredBreakMinutes(180), 0); // 3h
+  assert.equal(calculateRequiredBreakMinutes(240), 30); // 4h
+  assert.equal(calculateRequiredBreakMinutes(450), 30); // 7.5h
+  assert.equal(calculateRequiredBreakMinutes(480), 60); // 8h
+
+  // 일요일 6시간 근무: 앞 4h × 1.5 (=6h) + 나머지 2h × 1.0 (=2h) = 8h(480분)
+  const sun6h: PlanEntry = {
+    id: 'sun-6h',
+    clientId: 'c1',
+    date: '2026-12-06',
+    startTime: '09:00',
+    endTime: '15:30',
+    breakMinutes: 30, // 실근로 6h
+    category: 'physical',
+    activityDetails: '',
+    tags: [],
+    note: '',
+    workerRole: 'self',
+    agencyId: 'agency-1',
+  };
+  const b6 = calculateEntryBreakdown(sun6h, baseSettings);
+  assert.equal(b6.workMinutes, 360);
+  assert.equal(b6.holidayBonusMinutes, 240); // 최대 4h 상한
+  assert.equal(b6.weightedWorkMinutes, 480); // 6h(8)
+  assert.equal(formatHoursWithHoliday(b6.workMinutes, b6.weightedWorkMinutes, b6.isHoliday), '6h(8)');
+
+  // 일요일 8시간 근무: 앞 4h × 1.5 (=6h) + 나머지 4h × 1.0 (=4h) = 10h(600분)
+  const sun8h: PlanEntry = {
+    ...sun6h,
+    id: 'sun-8h',
+    startTime: '09:00',
+    endTime: '18:00',
+    breakMinutes: 60, // 실근로 8h
+  };
+  const b8 = calculateEntryBreakdown(sun8h, baseSettings);
+  assert.equal(b8.workMinutes, 480);
+  assert.equal(b8.requiredBreakMinutes, 60);
+  assert.equal(b8.holidayBonusMinutes, 240);
+  assert.equal(b8.weightedWorkMinutes, 600); // 8h(10)
+  assert.equal(formatHoursWithHoliday(b8.workMinutes, b8.weightedWorkMinutes, b8.isHoliday), '8h(10)');
+
+  // 같은 일요일에 3h + 3h (총 6h): 첫 일정 3h 전체 1.5배(=4.5h), 두번째 일정은 남은 1h만 1.5배(=3.5h) → 총 8h
+  const sunA: PlanEntry = { ...sun6h, id: 's-a', startTime: '09:00', endTime: '12:00', breakMinutes: 0 };
+  const sunB: PlanEntry = { ...sun6h, id: 's-b', startTime: '13:00', endTime: '16:00', breakMinutes: 0 };
+  const map = buildEntryBreakdownMap([sunA, sunB], baseSettings);
+  assert.equal(map['s-a'].weightedWorkMinutes, 270); // 3h -> 4.5h
+  assert.equal(map['s-b'].weightedWorkMinutes, 210); // 3h -> 3.5h (1h만 가산)
+  const multiSummary = summarizeEntries([sunA, sunB], baseSettings);
+  assert.equal(multiSummary.totalWorkMinutes, 360);
+  assert.equal(multiSummary.totalWeightedWorkMinutes, 480); // 총 8h
 });

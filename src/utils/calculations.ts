@@ -17,6 +17,8 @@ import {
 
 export const WEEKDAY_NAMES_KO = ['일', '월', '화', '수', '목', '금', '토'] as const;
 
+export const DEFAULT_HOLIDAY_BONUS_CAP_HOURS = 4;
+
 export function parseTimeToMinutes(timeStr: string): number {
   const [hStr, mStr] = timeStr.split(':');
   const h = Number(hStr);
@@ -36,7 +38,7 @@ export function minutesToTimeString(totalMinutes: number): string {
 export function formatHours(minutes: number): string {
   const hours = minutes / 60;
   if (Number.isInteger(hours)) return `${hours}`;
-  return hours.toFixed(1);
+  return Number(hours.toFixed(1)).toString();
 }
 
 export function formatHoursLabel(minutes: number): string {
@@ -72,12 +74,29 @@ export function formatCurrency(won: number): string {
   return `${Math.round(won).toLocaleString('ko-KR')}원`;
 }
 
+/**
+ * 사양서(docs/DOMAIN_SPEC.md) 기준 필수 최소 휴게시간 계산
+ * - 실근로 4시간 미만 (< 240분): 0분
+ * - 실근로 4시간 이상 ~ 8시간 미만 (240 ~ 479분): 30분 필수
+ * - 실근로 8시간 이상 (>= 480분): 60분(1시간) 필수
+ */
+export function calculateRequiredBreakMinutes(workMinutes: number): number {
+  if (workMinutes >= 480) return 60;
+  if (workMinutes >= 240) return 30;
+  return 0;
+}
+
+/**
+ * 체류시간(spanMinutes) 기준 필수 휴게시간 자동 제안
+ * - 9시간 이상(540분↑, 예: 09:00~18:00 = 실근로 8h + 휴게 1h): 60분
+ * - 4.5시간 이상(270분↑, 예: 09:00~13:30 = 실근로 4h + 휴게 30m): 30분
+ */
 export function getSuggestedBreakMinutes(
   spanMinutes: number,
   rule: AppSettings['autoBreakRule'],
 ): number {
   if (rule !== 'legal') return 0;
-  if (spanMinutes >= 510) return 60;
+  if (spanMinutes >= 540) return 60;
   if (spanMinutes >= 270) return 30;
   return 0;
 }
@@ -115,19 +134,21 @@ export function getAgencyForEntry(
 }
 
 /**
- * 주간(06:00~22:00) 및 심야(22:00~06:00) 시간을 분 단위로 분할 계산합니다.
- * 다른 활동지원사('other')의 일정도 시간 계산은 동일하나, 예상 급여는 본인('self')에게만 산출합니다.
+ * 주간(06:00~22:00) 및 심야(22:00~06:00) 시간 분할 및 휴일 1.5배(일 최대 4시간 상한) 계산
+ * @param alreadyHolidayBonusedMinutes 같은 날(동일 workerRole) 이전 일정에서 이미 1.5배 가산을 사용한 분 수
  */
 export function calculateEntryBreakdown(
   entry: Pick<PlanEntry, 'date' | 'startTime' | 'endTime' | 'breakMinutes'> & {
     workerRole?: PlanEntry['workerRole'];
   },
   settings: AppSettings,
+  alreadyHolidayBonusedMinutes = 0,
 ): EntryBreakdown {
   const { start, end } = getIntervalSpan(entry.startTime, entry.endTime);
   const spanMinutes = Math.max(0, end - start);
   const safeBreak = Math.min(Math.max(0, entry.breakMinutes || 0), spanMinutes);
   const workMinutes = spanMinutes - safeBreak;
+  const requiredBreakMinutes = calculateRequiredBreakMinutes(workMinutes);
 
   const dayRaw =
     overlapMinutes(start, end, 360, 1320) + overlapMinutes(start, end, 1800, 2760);
@@ -141,14 +162,24 @@ export function calculateEntryBreakdown(
   const holidayName = getStatutoryHolidayName(entry.date, settings);
   const isHoliday = isHolidayDate(entry.date, settings);
   const holidayWorkMinutes = isHoliday ? workMinutes : 0;
-  const weightedWorkMinutes = isHoliday
-    ? Math.round(workMinutes * settings.holidayMultiplier)
-    : workMinutes;
 
-  const regularDayMinutes = isHoliday ? 0 : dayWorkMinutes;
-  const regularNightMinutes = isHoliday ? 0 : nightWorkMinutes;
-  const holidayDayMinutes = isHoliday ? dayWorkMinutes : 0;
-  const holidayNightMinutes = isHoliday ? nightWorkMinutes : 0;
+  // 휴일 1.5배 가산 상한 (기본 4시간 = 240분, 최대 +2시간 추가)
+  const capMinutes = Math.round(
+    (settings.holidayBonusCapHours ?? DEFAULT_HOLIDAY_BONUS_CAP_HOURS) * 60,
+  );
+  const remainingBonusCap = Math.max(0, capMinutes - Math.max(0, alreadyHolidayBonusedMinutes));
+  const holidayBonusMinutes = isHoliday ? Math.min(workMinutes, remainingBonusCap) : 0;
+  const extraHolidayFactor = Math.max(0, settings.holidayMultiplier - 1);
+  const weightedWorkMinutes = workMinutes + Math.round(holidayBonusMinutes * extraHolidayFactor);
+
+  // 야간/주간 급여도 4시간 상한과 일치하도록 배분 (주간 우선 가산, 잔여분 심야 가산)
+  const holidayBonusDay = Math.min(dayWorkMinutes, holidayBonusMinutes);
+  const holidayBonusNight = Math.min(nightWorkMinutes, Math.max(0, holidayBonusMinutes - holidayBonusDay));
+
+  const regularDayMinutes = dayWorkMinutes - holidayBonusDay;
+  const regularNightMinutes = nightWorkMinutes - holidayBonusNight;
+  const holidayDayMinutes = holidayBonusDay;
+  const holidayNightMinutes = holidayBonusNight;
 
   const isOtherWorker = entry.workerRole === 'other';
   const wagePerMin = isOtherWorker ? 0 : settings.baseHourlyWage / 60;
@@ -165,8 +196,10 @@ export function calculateEntryBreakdown(
   return {
     spanMinutes,
     breakMinutes: safeBreak,
+    requiredBreakMinutes,
     workMinutes,
     weightedWorkMinutes,
+    holidayBonusMinutes,
     dayWorkMinutes,
     nightWorkMinutes,
     isHoliday,
@@ -178,6 +211,49 @@ export function calculateEntryBreakdown(
     holidayNightMinutes,
     estimatedPay: Math.round(estimatedPay),
   };
+}
+
+/**
+ * 일정 목록을 날짜·시작시각 순으로 순회하여, 같은 날 일요일·공휴일 1.5배 4시간 상한이
+ * 누적 적용된 정확한 EntryBreakdown 맵을 생성합니다.
+ */
+export function buildEntryBreakdownMap(
+  entries: PlanEntry[],
+  settings: AppSettings,
+): Record<string, EntryBreakdown> {
+  const sorted = [...entries].sort((a, b) =>
+    a.date === b.date ? a.startTime.localeCompare(b.startTime) : a.date.localeCompare(b.date),
+  );
+  const usedByDateAndRole: Record<string, number> = {};
+  const map: Record<string, EntryBreakdown> = {};
+
+  for (const entry of sorted) {
+    const key = `${entry.date}:${entry.workerRole ?? 'self'}`;
+    const alreadyUsed = usedByDateAndRole[key] ?? 0;
+    const b = calculateEntryBreakdown(entry, settings, alreadyUsed);
+    usedByDateAndRole[key] = alreadyUsed + b.holidayBonusMinutes;
+    map[entry.id] = b;
+  }
+
+  return map;
+}
+
+export function getAlreadyHolidayBonusedMinutesForDate(
+  entries: PlanEntry[],
+  date: string,
+  workerRole: PlanEntry['workerRole'],
+  settings: AppSettings,
+  ignoreEntryId?: string,
+): number {
+  const targetRole = workerRole ?? 'self';
+  const sameDay = entries.filter(
+    (e) =>
+      e.date === date &&
+      (e.workerRole ?? 'self') === targetRole &&
+      e.id !== ignoreEntryId,
+  );
+  const map = buildEntryBreakdownMap(sameDay, settings);
+  return sameDay.reduce((sum, e) => sum + (map[e.id]?.holidayBonusMinutes ?? 0), 0);
 }
 
 export function getWeekRange(dateStr: string, weekStartsOn: 0 | 1): {
@@ -202,9 +278,7 @@ export function entriesOverlap(
 }
 
 /**
- * 기관별 1일 8시간 · 1주 40시간 한도 및 본인/타지원사 시간 중복을 검증합니다.
- * - 본인('self'): 본인 다른 일정과 겹침 체크 + 선택 기관별 일/주 한도 체크
- * - 타 지원사('other'): 본인 근로한도(일 8h/주 40h) 미포함, 같은 이용자 시간대 중복만 참고 경고
+ * 기관별 1일 8시간 · 1주 40시간 한도 및 본인/타지원사 시간 중복 검증
  */
 export function validatePlanEntry(
   candidate: Pick<
@@ -228,13 +302,10 @@ export function validatePlanEntry(
 
   const otherEntries = allEntries.filter((e) => e.id !== ignoreEntryId);
   const sameDayEntries = otherEntries.filter((e) => e.date === candidate.date);
-
   const isSelf = candidate.workerRole !== 'other';
 
   const selfOverlaps = isSelf
-    ? sameDayEntries.filter(
-        (e) => e.workerRole !== 'other' && entriesOverlap(candidate, e),
-      )
+    ? sameDayEntries.filter((e) => e.workerRole !== 'other' && entriesOverlap(candidate, e))
     : [];
 
   const coworkerOverlaps = sameDayEntries.filter((e) => {
@@ -315,6 +386,7 @@ export interface MonthSummary {
 }
 
 export function summarizeEntries(entries: PlanEntry[], settings: AppSettings): MonthSummary {
+  const breakdownMap = buildEntryBreakdownMap(entries, settings);
   const daySet = new Set<string>();
   let totalWorkMinutes = 0;
   let totalWeightedWorkMinutes = 0;
@@ -328,7 +400,7 @@ export function summarizeEntries(entries: PlanEntry[], settings: AppSettings): M
   let estimatedPay = 0;
 
   for (const entry of entries) {
-    const b = calculateEntryBreakdown(entry, settings);
+    const b = breakdownMap[entry.id];
     totalWorkMinutes += b.workMinutes;
     totalWeightedWorkMinutes += b.weightedWorkMinutes;
     if (entry.workerRole === 'other') {
@@ -412,6 +484,8 @@ export function buildCalendarWeeks(
     cells.push(null);
   }
 
+  const breakdownMap = buildEntryBreakdownMap(allEntries, settings);
+
   const rows: CalendarWeekRow[] = [];
   for (let i = 0; i < cells.length; i += 7) {
     const days = cells.slice(i, i + 7);
@@ -428,7 +502,7 @@ export function buildCalendarWeeks(
     const byAgency: Record<string, number> = {};
 
     for (const e of weekEntries) {
-      const b = calculateEntryBreakdown(e, settings);
+      const b = breakdownMap[e.id];
       if (e.workerRole === 'other') {
         otherWorkMinutes += b.workMinutes;
         otherWeightedWorkMinutes += b.weightedWorkMinutes;
@@ -603,9 +677,9 @@ export function generateRoutinePreview(
         }
 
         const startMin = parseTimeToMinutes(candidate.startTime);
-        const adjustedBreak = Math.min(
+        const adjustedBreak = Math.max(
           candidate.breakMinutes,
-          Math.max(0, availableMinutes >= 270 ? candidate.breakMinutes : 0),
+          calculateRequiredBreakMinutes(availableMinutes),
         );
         const newEndMin = startMin + availableMinutes + adjustedBreak;
         if (newEndMin > 1440) {
@@ -655,6 +729,7 @@ export interface AgencySplitSegment {
   startTime: string;
   endTime: string;
   breakMinutes: number;
+  requiredBreakMinutes: number;
   workMinutes: number;
 }
 
@@ -666,11 +741,10 @@ export interface AgencySplitResult {
 
 /**
  * 전체 일정(startTime ~ endTime)을 A기관(시작) → B기관(종료)으로 모순 없이 분할합니다.
- * - A기관 실근로시간(firstWorkMinutes) + A기관 휴게(breakA) 만큼 A기관이 점유
- * - 두 기관 사이 전환 휴식(gapMinutes)이 있으면 그 이후에 B기관 시작
- * - B기관은 B_start ~ endTime (단, endTime이 24:00을 넘기지 않도록 조정)
- *   ※ gapMinutes가 0보다 크고 전체 종료시각을 고정하고 싶을 때는 B기관 실근로에서 차감되도록,
- *     A의 휴게 + 전환휴식 + B의 휴게가 총 체류시간 안에 들어가는지 검증합니다.
+ * - A기관 실근로시간(firstWorkMinutes) + A기관 휴게(breakA)
+ * - 전환 휴식(gapMinutes)
+ * - B기관 실근로시간(secondWork) + B기관 휴게(breakB)
+ * - 각 기관별 필수 최소 휴게시간(4h↑ 30분 / 8h↑ 60분)을 반환합니다.
  */
 export function splitTimeAcrossAgencies(params: {
   startTime: string;
@@ -724,6 +798,7 @@ export function splitTimeAcrossAgencies(params: {
         startTime: minutesToTimeString(start),
         endTime: minutesToTimeString(firstEnd),
         breakMinutes: breakA,
+        requiredBreakMinutes: calculateRequiredBreakMinutes(clampedFirstWork),
         workMinutes: clampedFirstWork,
       },
       {
@@ -731,9 +806,9 @@ export function splitTimeAcrossAgencies(params: {
         startTime: minutesToTimeString(secondStart),
         endTime: minutesToTimeString(secondEnd),
         breakMinutes: breakB,
+        requiredBreakMinutes: calculateRequiredBreakMinutes(secondWork),
         workMinutes: secondWork,
       },
     ],
   };
 }
-

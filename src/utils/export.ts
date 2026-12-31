@@ -2,7 +2,7 @@ import type { AppDataState, AppSettings, Client, PlanEntry } from '../types/plan
 import { ACTIVITY_CATEGORY_LABELS } from '../types/plan.ts';
 import {
   WEEKDAY_NAMES_KO,
-  calculateEntryBreakdown,
+  buildEntryBreakdownMap,
   formatHours,
   formatHoursWithHoliday,
   getAgencyForEntry,
@@ -50,6 +50,7 @@ export function buildMonthlyCsv(
     a.date === b.date ? a.startTime.localeCompare(b.startTime) : a.date.localeCompare(b.date),
   );
   const summary = summarizeEntries(sorted, settings);
+  const breakdownMap = buildEntryBreakdownMap(sorted, settings);
 
   const headerMeta = [
     ['문서명', `${yearMonth} 장애인활동지원 서비스 제공계획서`],
@@ -81,7 +82,7 @@ export function buildMonthlyCsv(
   ];
 
   const rows = sorted.map((entry) => {
-    const b = calculateEntryBreakdown(entry, settings);
+    const b = breakdownMap[entry.id];
     const weekday = WEEKDAY_NAMES_KO[getWeekday(entry.date)];
     const clientName = clientsById[entry.clientId]?.name ?? '-';
     const details = [entry.tags.join(', '), entry.activityDetails].filter(Boolean).join(' / ');
@@ -123,6 +124,7 @@ export function buildKakaoSummaryText(
     a.date === b.date ? a.startTime.localeCompare(b.startTime) : a.date.localeCompare(b.date),
   );
   const summary = summarizeEntries(sorted, settings);
+  const breakdownMap = buildEntryBreakdownMap(sorted, settings);
 
   const lines: string[] = [
     `[${year}년 ${Number(month)}월 장애인활동지원 제공계획]`,
@@ -148,7 +150,7 @@ export function buildKakaoSummaryText(
   );
 
   for (const entry of sorted) {
-    const b = calculateEntryBreakdown(entry, settings);
+    const b = breakdownMap[entry.id];
     const weekday = WEEKDAY_NAMES_KO[getWeekday(entry.date)];
     const dayNum = entry.date.slice(8, 10);
     const prefix = client ? '' : `[${clientsById[entry.clientId]?.name ?? '-'}] `;

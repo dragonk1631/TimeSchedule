@@ -35,11 +35,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   baseHourlyWage: 16620,
   nightMultiplier: 1.5,
   holidayMultiplier: 1.5,
+  holidayBonusCapHours: 4,
   saturdayIsHoliday: false,
   dailyLimitHours: 8,
   weeklyLimitHours: 40,
   weekStartsOn: 0,
-  autoBreakRule: 'none',
+  autoBreakRule: 'legal',
   customHolidays: {},
   excludedHolidays: [],
 };
@@ -327,6 +328,7 @@ function normalizeState(rawState: Partial<AppDataState>): AppDataState {
   const settings: AppSettings = {
     ...DEFAULT_SETTINGS,
     ...rawSettings,
+    holidayBonusCapHours: rawSettings.holidayBonusCapHours ?? 4,
     agencies,
     coworkers,
     agencyName: agencies[0]?.name ?? rawSettings.agencyName ?? '',
