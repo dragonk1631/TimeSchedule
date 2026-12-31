@@ -316,57 +316,63 @@ export function CalendarTab({
                         setModalOpen(true);
                       }}
                     >
-                      {/* 상단: 날짜(좌) + 총 시간 / 휴일1.5배 괄호 표기(우) */}
+                      {/* 상단: 날짜 + 공휴일명 */}
                       <div className="cal-day-top">
                         <span
                           className={`cal-day-num ${holidayName || wd === 0 ? 'holiday' : wd === 6 ? 'sat' : ''}`}
                         >
                           {dayNum}
                         </span>
-                        {daySelfMins > 0 && (
+                        {holidayName && <span className="cal-holiday-dot">{holidayName}</span>}
+                      </div>
+
+                      {/* 상단 중앙: 총 시간 (일·공휴일 1.5배 괄호 표기) 크게 표시 */}
+                      {daySelfMins > 0 && (
+                        <div className="cal-hours-wrap">
                           <span
                             className={`cal-hours-pill ${isOverDaily ? 'over' : isHoliday ? 'holiday-weighted' : ''}`}
                           >
                             {formatHoursWithHoliday(daySelfMins, daySelfWeightedMins, isHoliday)}
                           </span>
-                        )}
-                      </div>
+                        </div>
+                      )}
 
-                      {holidayName && <span className="cal-holiday-dot">{holidayName}</span>}
-
-                      {/* 중앙: 시작·종료 시각을 크게 2줄로 선명하게 표시 */}
+                      {/* 중앙: 시작·종료 시각을 네모칸에 꽉 채워 큼직하게 표시 */}
                       {firstEntry ? (
                         <div className="cal-times-block">
                           <span className="cal-time-start">{firstEntry.startTime}</span>
-                          <span className="cal-time-end">
-                            {firstEntry.endTime}
-                            {dayEntries.length > 1 ? `+${dayEntries.length - 1}` : ''}
-                          </span>
+                          <span className="cal-time-end">{firstEntry.endTime}</span>
                         </div>
                       ) : (
                         <div className="cal-times-block" />
                       )}
 
-                      {/* 하단: 타지원사 시간 또는 이용자 구분 점 */}
-                      <div className="cal-day-bottom">
-                        {dayOtherMins > 0 ? (
-                          <span className="cal-hours-pill other">
-                            타{formatHoursWithHoliday(dayOtherMins, dayOtherWeightedMins, isHoliday)}
-                          </span>
-                        ) : (
-                          uniqueClientIds.slice(0, 3).map((cid) => (
-                            <span
-                              key={cid}
-                              className="color-dot"
-                              style={{
-                                width: 4,
-                                height: 4,
-                                background: clientsById[cid]?.color ?? '#0f766e',
-                              }}
-                            />
-                          ))
-                        )}
-                      </div>
+                      {dayEntries.length > 1 && (
+                        <span className="cal-more-badge">+{dayEntries.length - 1}</span>
+                      )}
+
+                      {/* 하단 좌측: 타지원사 시간 또는 이용자 구분 점 (2명 이상일 때만) */}
+                      {(dayOtherMins > 0 || uniqueClientIds.length > 1) && (
+                        <div className="cal-day-bottom">
+                          {dayOtherMins > 0 ? (
+                            <span className="cal-hours-pill other">
+                              타{formatHoursWithHoliday(dayOtherMins, dayOtherWeightedMins, isHoliday)}
+                            </span>
+                          ) : (
+                            uniqueClientIds.slice(0, 3).map((cid) => (
+                              <span
+                                key={cid}
+                                className="color-dot"
+                                style={{
+                                  width: 4,
+                                  height: 4,
+                                  background: clientsById[cid]?.color ?? '#0f766e',
+                                }}
+                              />
+                            ))
+                          )}
+                        </div>
+                      )}
                     </button>
                   );
                 })}

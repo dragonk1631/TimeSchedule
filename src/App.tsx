@@ -169,15 +169,7 @@ export function App() {
       <nav className="bottom-nav no-print" aria-label="주 메뉴">
         <button
           type="button"
-          className={`nav-btn ${activeTab === 'calendar' ? 'active' : ''}`}
-          onClick={() => setActiveTab('calendar')}
-        >
-          <Calendar size={19} />
-          <span>달력</span>
-        </button>
-        <button
-          type="button"
-          className={`nav-btn ${activeTab === 'routine' ? 'active' : ''}`}
+          className={`nav-btn nav-routine ${activeTab === 'routine' ? 'active' : ''}`}
           onClick={() => setActiveTab('routine')}
         >
           <Repeat size={19} />
@@ -185,7 +177,7 @@ export function App() {
         </button>
         <button
           type="button"
-          className={`nav-btn ${activeTab === 'clients' ? 'active' : ''}`}
+          className={`nav-btn nav-clients ${activeTab === 'clients' ? 'active' : ''}`}
           onClick={() => setActiveTab('clients')}
         >
           <Users size={19} />
@@ -193,7 +185,15 @@ export function App() {
         </button>
         <button
           type="button"
-          className={`nav-btn ${activeTab === 'export' ? 'active' : ''}`}
+          className={`nav-btn nav-calendar ${activeTab === 'calendar' ? 'active' : ''}`}
+          onClick={() => setActiveTab('calendar')}
+        >
+          <Calendar size={21} />
+          <span>달력</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-btn nav-export ${activeTab === 'export' ? 'active' : ''}`}
           onClick={() => setActiveTab('export')}
         >
           <FileText size={19} />
@@ -201,7 +201,7 @@ export function App() {
         </button>
         <button
           type="button"
-          className={`nav-btn ${activeTab === 'settings' ? 'active' : ''}`}
+          className={`nav-btn nav-settings ${activeTab === 'settings' ? 'active' : ''}`}
           onClick={() => setActiveTab('settings')}
         >
           <Settings size={19} />

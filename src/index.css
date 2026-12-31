@@ -199,25 +199,72 @@ button {
   border-top: 1px solid var(--border);
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  padding: 4px 2px calc(4px + env(safe-area-inset-bottom));
+  align-items: center;
+  gap: 3px;
+  padding: 5px 4px calc(5px + env(safe-area-inset-bottom));
 }
 
 .nav-btn {
   border: none;
   background: transparent;
+  border-radius: 10px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
-  padding: 4px 2px;
-  color: var(--text-subtle);
+  padding: 5px 2px;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
+  opacity: 0.72;
+  transition: background 0.15s, opacity 0.15s, transform 0.15s;
 }
 
 .nav-btn.active {
-  color: var(--primary);
+  opacity: 1;
+  font-weight: 800;
+}
+
+.nav-btn.nav-routine {
+  color: #6d28d9;
+}
+.nav-btn.nav-routine.active {
+  background: #ede9fe;
+}
+
+.nav-btn.nav-clients {
+  color: #1d4ed8;
+}
+.nav-btn.nav-clients.active {
+  background: #dbeafe;
+}
+
+.nav-btn.nav-calendar {
+  color: #0f766e;
+  opacity: 0.92;
+  background: #f0fdfa;
+  border: 1.5px solid #99f6e4;
+}
+.nav-btn.nav-calendar.active {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #ffffff;
+  opacity: 1;
+  box-shadow: 0 2px 8px rgba(15, 118, 110, 0.35);
+}
+
+.nav-btn.nav-export {
+  color: #c2410c;
+}
+.nav-btn.nav-export.active {
+  background: #ffedd5;
+}
+
+.nav-btn.nav-settings {
+  color: #334155;
+}
+.nav-btn.nav-settings.active {
+  background: #e2e8f0;
 }
 
 .card {
@@ -474,7 +521,7 @@ button {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 6px;
+  padding: 4px 3px;
   overflow: hidden;
 }
 
@@ -482,9 +529,9 @@ button {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr)) 42px;
+  grid-template-columns: repeat(7, minmax(0, 1fr)) 40px;
   grid-template-rows: auto repeat(var(--week-rows, 5), minmax(0, 1fr));
-  gap: 3px;
+  gap: 2px;
 }
 
 .cal-head {
@@ -507,15 +554,15 @@ button {
   min-height: 0;
   height: 100%;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--surface);
-  padding: 3px 3px 2px;
+  padding: 2px 1px 1px;
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  justify-content: space-between;
+  align-items: center;
+  justify-content: flex-start;
   overflow: hidden;
-  text-align: left;
+  position: relative;
 }
 
 .cal-day.sun-bg {
@@ -545,13 +592,15 @@ button {
 .cal-day-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 2px;
   width: 100%;
+  padding: 0 2px;
+  flex-shrink: 0;
 }
 
 .cal-day-num {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
   line-height: 1;
 }
@@ -565,26 +614,36 @@ button {
 }
 
 .cal-holiday-dot {
-  font-size: 8px;
-  font-weight: 600;
+  font-size: 7.5px;
+  font-weight: 700;
   color: var(--holiday);
-  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1.05;
-  text-align: left;
+  line-height: 1;
+}
+
+.cal-hours-wrap {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin-top: 2px;
+  flex-shrink: 0;
 }
 
 .cal-hours-pill {
-  font-size: 9px;
-  font-weight: 800;
+  font-size: clamp(10px, 2.8vw, 11.5px);
+  font-weight: 900;
   padding: 1px 3px;
   border-radius: 4px;
   background: var(--primary-soft);
   color: #115e59;
   line-height: 1.1;
   white-space: nowrap;
+  max-width: 96%;
+  text-align: center;
 }
 
 .cal-hours-pill.over {
@@ -606,39 +665,54 @@ button {
   justify-content: center;
   flex: 1;
   min-height: 0;
-  line-height: 1.12;
-  margin: 1px 0;
+  width: 100%;
+  line-height: 1.05;
+  gap: 0;
 }
 
 .cal-time-start {
-  font-size: 10.5px;
-  font-weight: 800;
+  font-size: clamp(11px, 3.2vw, 13.5px);
+  font-weight: 900;
   color: #0f172a;
-  letter-spacing: -0.4px;
+  letter-spacing: -0.6px;
   white-space: nowrap;
 }
 
 .cal-time-end {
-  font-size: 10px;
-  font-weight: 700;
-  color: #475569;
-  letter-spacing: -0.4px;
+  font-size: clamp(11px, 3.1vw, 13px);
+  font-weight: 800;
+  color: #334155;
+  letter-spacing: -0.6px;
   white-space: nowrap;
 }
 
 .cal-hours-pill.holiday-weighted {
   background: #ffe4e6;
   color: #be123c;
-  font-size: 8.5px;
-  padding: 1px 3px;
+  font-size: clamp(9px, 2.4vw, 10.5px);
+  padding: 1px 2px;
+}
+
+.cal-more-badge {
+  position: absolute;
+  bottom: 1px;
+  right: 2px;
+  font-size: 8px;
+  font-weight: 800;
+  color: var(--primary);
+  background: rgba(255, 255, 255, 0.9);
+  border-radius: 3px;
+  padding: 0 2px;
+  line-height: 1.1;
 }
 
 .cal-day-bottom {
+  position: absolute;
+  bottom: 1px;
+  left: 2px;
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 2px;
-  min-height: 6px;
 }
 
 .cal-client-dots {
