@@ -10,6 +10,7 @@ import {
   generateRoutinePreview,
   getWeekRange,
   splitTimeAcrossAgencies,
+  splitTimeInterleavedAcrossAgencies,
   summarizeEntries,
   validatePlanEntry,
 } from './calculations.ts';
@@ -368,4 +369,29 @@ test('필수 휴게시간(4h↑ 30분 / 8h↑ 60분) 및 휴일 1.5배 최대 4�
   const splitSummary = summarizeEntries([sunAgency1, sunAgency2], baseSettings);
   assert.equal(splitSummary.totalWorkMinutes, 480); // 실근로 8h
   assert.equal(splitSummary.totalWeightedWorkMinutes, 720); // 통합 환산 12h
+});
+
+test('하루 10시간 교차 분할(A1-B1-A2-B2) 무공백·무중복 배치 검증', () => {
+  // 09:00~19:00 (10h), A기관 5h / B기관 5h, 교차 휴식 60분
+  // A1: 09:00~13:00 (4h), B1: 13:00~14:00 (1h), A2: 14:00~15:00 (1h), B2: 15:00~19:00 (4h)
+  const res = splitTimeInterleavedAcrossAgencies({
+    startTime: '09:00',
+    endTime: '19:00',
+    firstAgencyId: 'agency-1',
+    secondAgencyId: 'agency-2',
+    firstWorkMinutes: 300,
+    crossBreakMinutes: 60,
+  });
+
+  assert.equal(res.valid, true);
+  assert.equal(res.segments.length, 4);
+  assert.deepEqual(
+    res.segments.map((s) => [s.agencyId, s.startTime, s.endTime, s.workMinutes]),
+    [
+      ['agency-1', '09:00', '13:00', 240],
+      ['agency-2', '13:00', '14:00', 60],
+      ['agency-1', '14:00', '15:00', 60],
+      ['agency-2', '15:00', '19:00', 240],
+    ],
+  );
 });

@@ -818,3 +818,119 @@ export function splitTimeAcrossAgencies(params: {
     ],
   };
 }
+
+/**
+ * 교차 분할 배정 (A1 → B1 → A2 → B2)
+ * 한 기관이 휴식하는 시간 동안 다른 기관 근무를 배치해 공백 없이 연속 근무하면서
+ * 각 기관별 필수 휴게시간을 충족하도록 자동 분할합니다.
+ * 예: 09:00~19:00 (10h, A 5h / B 5h, 교차휴식 60분)
+ *   - A1: 09:00~13:00 (4h)
+ *   - B1: 13:00~14:00 (1h)  ← A기관 휴식 1h
+ *   - A2: 14:00~15:00 (1h)  ← B기관 휴식 1h
+ *   - B2: 15:00~19:00 (4h)
+ */
+export function splitTimeInterleavedAcrossAgencies(params: {
+  startTime: string;
+  endTime: string;
+  firstAgencyId: string;
+  secondAgencyId: string;
+  firstWorkMinutes: number;
+  crossBreakMinutes: number;
+}): AgencySplitResult {
+  const { start, end } = getIntervalSpan(params.startTime, params.endTime);
+  const totalSpan = Math.max(0, end - start);
+
+  if (totalSpan < 120) {
+    return {
+      valid: false,
+      error: '교차 분할은 최소 2시간 이상의 연속 일정에서만 가능합니다.',
+      segments: [],
+    };
+  }
+  if (end > 1440) {
+    return {
+      valid: false,
+      error: '종료 시각이 자정(24:00)을 넘습니다.',
+      segments: [],
+    };
+  }
+
+  const desiredCross = Math.max(30, Math.round(params.crossBreakMinutes || 60));
+  const minAgencyWork = 60;
+  const clampedFirstWork = Math.min(
+    Math.max(minAgencyWork, Math.round(params.firstWorkMinutes)),
+    totalSpan - minAgencyWork,
+  );
+  const secondWork = totalSpan - clampedFirstWork;
+
+  const reqBreakA = calculateRequiredBreakMinutes(clampedFirstWork);
+  const reqBreakB = calculateRequiredBreakMinutes(secondWork);
+
+  // B1 길이가 A기관의 휴식시간이 되고, A2 길이가 B기관의 휴식시간이 됨
+  const b1 = Math.min(secondWork - 30, Math.max(desiredCross, reqBreakA));
+  const a2 = Math.min(clampedFirstWork - 30, Math.max(desiredCross, reqBreakB));
+
+  if (b1 < reqBreakA || a2 < reqBreakB || b1 <= 0 || a2 <= 0) {
+    return {
+      valid: false,
+      error: '각 기관의 최소 근무시간이 부족해 필수 휴게 교차 배치가 어렵습니다. 순차 분할을 이용하거나 시간을 조정해 주세요.',
+      segments: [],
+    };
+  }
+
+  const a1 = clampedFirstWork - a2;
+  const b2 = secondWork - b1;
+
+  if (a1 < 30 || b2 < 30) {
+    return {
+      valid: false,
+      error: '분할된 파트 중 30분 미만 구간이 생깁니다. 교차 휴식시간이나 배분 비율을 조정해 주세요.',
+      segments: [],
+    };
+  }
+
+  const t0 = start;
+  const t1 = t0 + a1;
+  const t2 = t1 + b1;
+  const t3 = t2 + a2;
+  const t4 = t3 + b2;
+
+  return {
+    valid: true,
+    segments: [
+      {
+        agencyId: params.firstAgencyId,
+        startTime: minutesToTimeString(t0),
+        endTime: minutesToTimeString(t1),
+        breakMinutes: 0,
+        requiredBreakMinutes: 0,
+        workMinutes: a1,
+      },
+      {
+        agencyId: params.secondAgencyId,
+        startTime: minutesToTimeString(t1),
+        endTime: minutesToTimeString(t2),
+        breakMinutes: 0,
+        requiredBreakMinutes: 0,
+        workMinutes: b1,
+      },
+      {
+        agencyId: params.firstAgencyId,
+        startTime: minutesToTimeString(t2),
+        endTime: minutesToTimeString(t3),
+        breakMinutes: 0,
+        requiredBreakMinutes: 0,
+        workMinutes: a2,
+      },
+      {
+        agencyId: params.secondAgencyId,
+        startTime: minutesToTimeString(t3),
+        endTime: minutesToTimeString(t4),
+        breakMinutes: 0,
+        requiredBreakMinutes: 0,
+        workMinutes: b2,
+      },
+    ],
+  };
+}
+

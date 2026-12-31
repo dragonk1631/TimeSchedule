@@ -27,6 +27,7 @@ import {
   minutesToTimeString,
   parseTimeToMinutes,
   splitTimeAcrossAgencies,
+  splitTimeInterleavedAcrossAgencies,
   summarizeEntries,
   validatePlanEntry,
 } from '../utils/calculations.ts';
@@ -49,6 +50,7 @@ interface EntryModalProps {
 }
 
 type SplitMode = 'auto_limit' | 'half' | 'custom';
+type SplitStyle = 'interleaved' | 'sequential';
 
 function getSmartInitialTimes(date: string, allEntries: PlanEntry[]): { start: string; end: string } {
   const sameDay = allEntries
@@ -152,6 +154,8 @@ export function EntryModal({
 
   // 기관 2곳 이상일 때 분할 배정 상태 (새 본인 일정에서만 활성화)
   const [splitEnabled, setSplitEnabled] = useState(false);
+  const [splitStyle, setSplitStyle] = useState<SplitStyle>('interleaved');
+  const [crossBreakMinutes, setCrossBreakMinutes] = useState<number>(60);
   const [secondAgencyId, setSecondAgencyId] = useState<string>(
     settings.agencies.find((a) => a.id !== resolvedDefaultAgencyId)?.id ??
       settings.agencies[1]?.id ??
@@ -217,7 +221,10 @@ export function EntryModal({
     if (e <= s) e += 1440;
     return Math.max(0, e - s);
   })();
-  const availableWorkTotal = Math.max(0, spanTotal - breakAMinutes - gapMinutes - breakBMinutes);
+  const availableWorkTotal =
+    splitStyle === 'interleaved'
+      ? spanTotal
+      : Math.max(0, spanTotal - breakAMinutes - gapMinutes - breakBMinutes);
   const autoLimitFirstWork = Math.min(
     availableWorkTotal,
     Math.max(30, Math.min(validation.dailyRemainingBefore, validation.weeklyRemainingBefore)),
@@ -230,16 +237,25 @@ export function EntryModal({
         : Math.round(customFirstHours * 60);
 
   const splitResult = isSplitActive
-    ? splitTimeAcrossAgencies({
-        startTime,
-        endTime,
-        firstAgencyId: selectedAgency.id,
-        secondAgencyId: secondAgency.id,
-        firstWorkMinutes: targetFirstWorkMinutes,
-        breakAMinutes,
-        gapMinutes,
-        breakBMinutes,
-      })
+    ? splitStyle === 'interleaved'
+      ? splitTimeInterleavedAcrossAgencies({
+          startTime,
+          endTime,
+          firstAgencyId: selectedAgency.id,
+          secondAgencyId: secondAgency.id,
+          firstWorkMinutes: targetFirstWorkMinutes,
+          crossBreakMinutes,
+        })
+      : splitTimeAcrossAgencies({
+          startTime,
+          endTime,
+          firstAgencyId: selectedAgency.id,
+          secondAgencyId: secondAgency.id,
+          firstWorkMinutes: targetFirstWorkMinutes,
+          breakAMinutes,
+          gapMinutes,
+          breakBMinutes,
+        })
     : null;
 
   const selectedClient = clientsById[clientId];
@@ -324,25 +340,30 @@ export function EntryModal({
     if (!clientId) return;
 
     if (isSplitActive && splitResult?.valid && onSaveMany) {
-      const newEntries: PlanEntry[] = splitResult.segments.map((seg, idx) => ({
-        id: createId('entry'),
-        clientId,
-        date,
-        startTime: seg.startTime,
-        endTime: seg.endTime,
-        breakMinutes: seg.breakMinutes,
-        category,
-        activityDetails: activityDetails.trim(),
-        tags,
-        note: [
-          note.trim(),
-          idx === 0 ? `분할시작(${selectedAgency.shortName})` : `분할종료(${secondAgency.shortName})`,
-        ]
-          .filter(Boolean)
-          .join(' · '),
-        workerRole: 'self',
-        agencyId: seg.agencyId,
-      }));
+      const newEntries: PlanEntry[] = splitResult.segments.map((seg, idx) => {
+        const segAgency =
+          seg.agencyId === selectedAgency.id ? selectedAgency : secondAgency;
+        const autoLabel =
+          splitStyle === 'interleaved'
+            ? `교차분할(${segAgency.shortName} ${idx < 2 ? '1차' : '2차'})`
+            : idx === 0
+              ? `분할시작(${selectedAgency.shortName})`
+              : `분할종료(${secondAgency.shortName})`;
+        return {
+          id: createId('entry'),
+          clientId,
+          date,
+          startTime: seg.startTime,
+          endTime: seg.endTime,
+          breakMinutes: seg.breakMinutes,
+          category,
+          activityDetails: activityDetails.trim(),
+          tags,
+          note: [note.trim(), autoLabel].filter(Boolean).join(' · '),
+          workerRole: 'self',
+          agencyId: seg.agencyId,
+        };
+      });
       onSaveMany(newEntries);
       onClose();
       return;
@@ -531,117 +552,188 @@ export function EntryModal({
                 </div>
 
                 <div className="grid-2" style={{ gap: 5 }}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${splitStyle === 'interleaved' ? 'btn-primary' : ''}`}
+                    style={
+                      splitStyle === 'interleaved'
+                        ? { background: '#7c3aed', borderColor: '#7c3aed', fontSize: 11 }
+                        : { fontSize: 11 }
+                    }
+                    onClick={() => setSplitStyle('interleaved')}
+                  >
+                    교차 분할 (무공백)
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${splitStyle === 'sequential' ? 'btn-primary' : ''}`}
+                    style={
+                      splitStyle === 'sequential'
+                        ? { background: '#7c3aed', borderColor: '#7c3aed', fontSize: 11 }
+                        : { fontSize: 11 }
+                    }
+                    onClick={() => setSplitStyle('sequential')}
+                  >
+                    순차 분할 (A→B)
+                  </button>
+                </div>
+
+                <div className="grid-2" style={{ gap: 5 }}>
                   <select
                     className="select"
                     value={splitMode}
                     onChange={(e) => setSplitMode(e.target.value as SplitMode)}
                   >
-                    <option value="auto_limit">{selectedAgency.shortName} 한도 자동 맞춤</option>
                     <option value="half">절반 나누기 (50:50)</option>
-                    <option value="custom">시작기관 시간 직접 지정</option>
+                    <option value="auto_limit">{selectedAgency.shortName} 한도 자동 맞춤</option>
+                    <option value="custom">{selectedAgency.shortName} 시간 직접 지정</option>
                   </select>
-                  {splitMode === 'custom' && (
+                  {splitMode === 'custom' ? (
                     <input
                       type="number"
-                      min={0.5}
+                      min={1}
                       step="0.5"
                       className="input"
                       value={customFirstHours}
-                      onChange={(e) => setCustomFirstHours(Math.max(0.5, Number(e.target.value) || 0.5))}
+                      onChange={(e) =>
+                        setCustomFirstHours(Math.max(1, Number(e.target.value) || 1))
+                      }
                       placeholder="A기관 실근로(h)"
                     />
-                  )}
+                  ) : splitStyle === 'interleaved' ? (
+                    <select
+                      className="select"
+                      value={crossBreakMinutes}
+                      onChange={(e) => setCrossBreakMinutes(Number(e.target.value))}
+                    >
+                      <option value={30}>교차 휴식 30분</option>
+                      <option value={60}>교차 휴식 60분</option>
+                    </select>
+                  ) : null}
                 </div>
 
-                <div className="grid-3">
-                  <div className="field-group">
-                    <label className="field-label" style={{ fontSize: 10 }}>
-                      {selectedAgency.shortName} 휴게
-                    </label>
-                    <select
-                      className="select"
-                      style={{ padding: '4px 6px', fontSize: 11 }}
-                      value={breakAMinutes}
-                      onChange={(e) => setBreakAMinutes(Number(e.target.value))}
-                    >
-                      <option value={0}>0분</option>
-                      <option value={30}>30분</option>
-                      <option value={60}>60분</option>
-                    </select>
+                {splitStyle === 'sequential' && (
+                  <div className="grid-3">
+                    <div className="field-group">
+                      <label className="field-label" style={{ fontSize: 10 }}>
+                        {selectedAgency.shortName} 휴게
+                      </label>
+                      <select
+                        className="select"
+                        style={{ padding: '4px 6px', fontSize: 11 }}
+                        value={breakAMinutes}
+                        onChange={(e) => setBreakAMinutes(Number(e.target.value))}
+                      >
+                        <option value={0}>0분</option>
+                        <option value={30}>30분</option>
+                        <option value={60}>60분</option>
+                      </select>
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label" style={{ fontSize: 10 }}>
+                        전환 휴식
+                      </label>
+                      <select
+                        className="select"
+                        style={{ padding: '4px 6px', fontSize: 11 }}
+                        value={gapMinutes}
+                        onChange={(e) => setGapMinutes(Number(e.target.value))}
+                      >
+                        <option value={0}>0분</option>
+                        <option value={30}>30분</option>
+                        <option value={60}>60분</option>
+                      </select>
+                    </div>
+                    <div className="field-group">
+                      <label className="field-label" style={{ fontSize: 10 }}>
+                        {secondAgency.shortName} 휴게
+                      </label>
+                      <select
+                        className="select"
+                        style={{ padding: '4px 6px', fontSize: 11 }}
+                        value={breakBMinutes}
+                        onChange={(e) => setBreakBMinutes(Number(e.target.value))}
+                      >
+                        <option value={0}>0분</option>
+                        <option value={30}>30분</option>
+                        <option value={60}>60분</option>
+                      </select>
+                    </div>
                   </div>
-                  <div className="field-group">
-                    <label className="field-label" style={{ fontSize: 10 }}>
-                      전환 휴식
-                    </label>
-                    <select
-                      className="select"
-                      style={{ padding: '4px 6px', fontSize: 11 }}
-                      value={gapMinutes}
-                      onChange={(e) => setGapMinutes(Number(e.target.value))}
-                    >
-                      <option value={0}>0분</option>
-                      <option value={30}>30분</option>
-                      <option value={60}>60분</option>
-                    </select>
-                  </div>
-                  <div className="field-group">
-                    <label className="field-label" style={{ fontSize: 10 }}>
-                      {secondAgency.shortName} 휴게
-                    </label>
-                    <select
-                      className="select"
-                      style={{ padding: '4px 6px', fontSize: 11 }}
-                      value={breakBMinutes}
-                      onChange={(e) => setBreakBMinutes(Number(e.target.value))}
-                    >
-                      <option value={0}>0분</option>
-                      <option value={30}>30분</option>
-                      <option value={60}>60분</option>
-                    </select>
-                  </div>
-                </div>
+                )}
 
                 {splitResult?.valid ? (
-                  <div style={{ fontSize: 11, color: '#4c1d95', fontWeight: 700, lineHeight: 1.4 }}>
-                    <div>
-                      ① {selectedAgency.shortName}: {splitResult.segments[0].startTime}~
-                      {splitResult.segments[0].endTime} (실근로{' '}
-                      {formatHours(splitResult.segments[0].workMinutes)}h
-                      {breakAMinutes > 0 ? ` · 휴게 ${breakAMinutes}분` : ''})
-                      {breakAMinutes < splitResult.segments[0].requiredBreakMinutes && (
-                        <span style={{ color: 'var(--danger)', marginLeft: 4 }}>
-                          [필수휴게 {splitResult.segments[0].requiredBreakMinutes}분]
-                        </span>
-                      )}
-                    </div>
-                    <div>
-                      ② {secondAgency.shortName}: {splitResult.segments[1].startTime}~
-                      {splitResult.segments[1].endTime} (실근로{' '}
-                      {formatHours(splitResult.segments[1].workMinutes)}h
-                      {breakBMinutes > 0 ? ` · 휴게 ${breakBMinutes}분` : ''})
-                      {breakBMinutes < splitResult.segments[1].requiredBreakMinutes && (
-                        <span style={{ color: 'var(--danger)', marginLeft: 4 }}>
-                          [필수휴게 {splitResult.segments[1].requiredBreakMinutes}분]
-                        </span>
-                      )}
-                    </div>
-                    {(breakAMinutes < splitResult.segments[0].requiredBreakMinutes ||
-                      breakBMinutes < splitResult.segments[1].requiredBreakMinutes) && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ marginTop: 4, minHeight: 24, padding: '2px 8px', fontSize: 11 }}
-                        onClick={() => {
-                          setBreakAMinutes(
-                            Math.max(breakAMinutes, splitResult.segments[0].requiredBreakMinutes),
-                          );
-                          setBreakBMinutes(
-                            Math.max(breakBMinutes, splitResult.segments[1].requiredBreakMinutes),
-                          );
-                        }}
-                      >
-                        필수 휴게 자동 적용 (4h↑ 30분 / 8h↑ 60분)
-                      </button>
+                  <div style={{ fontSize: 11, color: '#4c1d95', fontWeight: 700, lineHeight: 1.45 }}>
+                    {splitStyle === 'interleaved' && splitResult.segments.length === 4 ? (
+                      <>
+                        <div>
+                          • {selectedAgency.shortName} (
+                          {formatHours(
+                            splitResult.segments[0].workMinutes +
+                              splitResult.segments[2].workMinutes,
+                          )}
+                          h): {splitResult.segments[0].startTime}~{splitResult.segments[0].endTime}{' '}
+                          / {splitResult.segments[2].startTime}~{splitResult.segments[2].endTime}
+                        </div>
+                        <div>
+                          • {secondAgency.shortName} (
+                          {formatHours(
+                            splitResult.segments[1].workMinutes +
+                              splitResult.segments[3].workMinutes,
+                          )}
+                          h): {splitResult.segments[1].startTime}~{splitResult.segments[1].endTime}{' '}
+                          / {splitResult.segments[3].startTime}~{splitResult.segments[3].endTime}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div>
+                          ① {selectedAgency.shortName}: {splitResult.segments[0].startTime}~
+                          {splitResult.segments[0].endTime} (실근로{' '}
+                          {formatHours(splitResult.segments[0].workMinutes)}h
+                          {breakAMinutes > 0 ? ` · 휴게 ${breakAMinutes}분` : ''})
+                          {breakAMinutes < splitResult.segments[0].requiredBreakMinutes && (
+                            <span style={{ color: 'var(--danger)', marginLeft: 4 }}>
+                              [필수휴게 {splitResult.segments[0].requiredBreakMinutes}분]
+                            </span>
+                          )}
+                        </div>
+                        <div>
+                          ② {secondAgency.shortName}: {splitResult.segments[1].startTime}~
+                          {splitResult.segments[1].endTime} (실근로{' '}
+                          {formatHours(splitResult.segments[1].workMinutes)}h
+                          {breakBMinutes > 0 ? ` · 휴게 ${breakBMinutes}분` : ''})
+                          {breakBMinutes < splitResult.segments[1].requiredBreakMinutes && (
+                            <span style={{ color: 'var(--danger)', marginLeft: 4 }}>
+                              [필수휴게 {splitResult.segments[1].requiredBreakMinutes}분]
+                            </span>
+                          )}
+                        </div>
+                        {(breakAMinutes < splitResult.segments[0].requiredBreakMinutes ||
+                          breakBMinutes < splitResult.segments[1].requiredBreakMinutes) && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ marginTop: 4, minHeight: 24, padding: '2px 8px', fontSize: 11 }}
+                            onClick={() => {
+                              setBreakAMinutes(
+                                Math.max(
+                                  breakAMinutes,
+                                  splitResult.segments[0].requiredBreakMinutes,
+                                ),
+                              );
+                              setBreakBMinutes(
+                                Math.max(
+                                  breakBMinutes,
+                                  splitResult.segments[1].requiredBreakMinutes,
+                                ),
+                              );
+                            }}
+                          >
+                            필수 휴게 자동 적용 (4h↑ 30분 / 8h↑ 60분)
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 ) : (
@@ -936,7 +1028,9 @@ export function EntryModal({
             disabled={isSplitActive ? !splitResult?.valid || !clientId : !validation.validTime || !clientId}
           >
             {isSplitActive
-              ? '분할 저장 (2건)'
+              ? splitStyle === 'interleaved'
+                ? '교차 분할 저장 (4건)'
+                : '분할 저장 (2건)'
               : activeEditEntry
                 ? '수정 저장'
                 : '시간 등록'}
